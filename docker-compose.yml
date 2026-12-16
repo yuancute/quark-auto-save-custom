@@ -1,0 +1,71 @@
+# 免源码便携版 Compose：复制到任意 amd64 / arm64 NAS，改好 .env 即可一键搭建
+# 包含：PanSou（聚合搜盘） + OpenList（夸克与本地存储同步） + Quark-Auto-Save 定制镜像
+services:
+  pansou:
+    image: ${PANSOU_IMAGE:-ghcr.io/fish2018/pansou:latest}
+    container_name: pansou
+    restart: always
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PORT=8888
+      - CHANNELS=tgsearchers4,Aliyun_4K_Movies,bdbdndn11,yunpanx,bsbdbfjfjff,yp123pan,sbsbsnsqq,yunpanxunlei,tianyifc,BaiduCloudDisk,txtyzy,peccxinpd,gotopan,PanjClub,kkxlzy,baicaoZY,MCPH01,MCPH02,MCPH03,bdwpzhpd,ysxb48,jdjdn1111,yggpan,MCPH086,zaihuayun,Q66Share,ucwpzy,shareAliyun,alyp_1,dianyingshare,Quark_Movies,XiangxiuNBB,ydypzyfx,ucquark,xx123pan,yingshifenxiang123,zyfb123,tyypzhpd,tianyirigeng,cloudtianyi,hdhhd21,Lsp115,oneonefivewpfx,qixingzhenren,taoxgzy,Channel_Shares_115,tyysypzypd,vip115hot,wp123zy,yunpan139,yunpan189,yunpanuc,yydf_hzl,leoziyuan,pikpakpan,Q_dongman,yoyokuakeduanju,TG654TG,WFYSFX02,QukanMovie,yeqingjie_GJG666,movielover8888_film3,Baidu_netdisk,D_wusun,FLMdongtianfudi,KaiPanshare,QQZYDAPP,rjyxfx,PikPak_Share_Channel,btzhi,newproductsourcing,cctv1211,duan_ju,QuarkFree,yunpanNB,kkdj001,xxzlzn,pxyunpanxunlei,jxwpzy,kuakedongman,liangxingzhinan,xiangnikanj,solidsexydoll,guoman4K,zdqxm,kduanju,cilidianying,CBduanju,SharePanFilms,dzsgx,BooksRealm,Oscar_4Kmovies,douerpan,baidu_yppan,Q_jilupian,Netdisk_Movies,yunpanquark,ammmziyuan,ciliziyuanku,cili8888,jzmm_123pan
+      - ENABLED_PLUGINS=labi,zhizhen,shandian,duoduo,muou,wanou,hunhepan,jikepan,panwiki,pansearch,panta,qupansou,hdr4k,pan666,susu,thepiratebay,xuexizhinan,panyq,ouge,huban,cyg,erxiao,miaoso,fox4k,pianku,clmao,wuji,cldi,xiaozhang,libvio,leijing,xb6v,xys,ddys,hdmoli,yuhuage,u3c3,javdb,clxiong,jutoushe,sdso,xiaoji,xdyh,haisou,bixin,djgou,nyaa,xinjuc,aikanzy,qupanshe,xdpan,discourse,yunsou,qqpd,ahhhhfs,nsgame,gying,quark4k,quarksoo,sousou,ash
+      - CACHE_ENABLED=true
+      - CACHE_PATH=/app/cache
+      - CACHE_MAX_SIZE=100
+      - CACHE_TTL=60
+      - ASYNC_PLUGIN_ENABLED=true
+      - ASYNC_RESPONSE_TIMEOUT=4
+      - ASYNC_MAX_BACKGROUND_WORKERS=20
+      - ASYNC_MAX_BACKGROUND_TASKS=100
+      - ASYNC_CACHE_TTL_HOURS=1
+      - AUTH_ENABLED=false
+      - PROXY=${CLASH_PROXY:-}
+    volumes:
+      - ${DATA_ROOT:-./data}/pansou/cache:/app/cache
+    networks:
+      - nas-hub-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8888/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  openlist:
+    image: ${OPENLIST_IMAGE:-openlistteam/openlist:latest}
+    container_name: openlist
+    restart: always
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${OPENLIST_PORT:-5244}:5244"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - UMASK=022
+    volumes:
+      - ${DATA_ROOT:-./data}/openlist/data:/opt/openlist/data
+      - ${MEDIA_ROOT:-./videos}:/videos
+    networks:
+      - nas-hub-net
+
+  quark-auto-save:
+    image: ${QUARK_CUSTOM_IMAGE:-ghcr.io/yuancute/quark-auto-save-custom:latest}
+    container_name: quark-auto-save
+    restart: always
+    depends_on:
+      - pansou
+      - openlist
+    ports:
+      - "${QUARK_PORT:-15005}:5005"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - ${DATA_ROOT:-./data}/quark-auto-save/config:/app/config
+      - ${MEDIA_ROOT:-./videos}:/media
+    networks:
+      - nas-hub-net
+
+networks:
+  nas-hub-net:
+    name: nas-hub-net
+    driver: bridge
