@@ -68,34 +68,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 登录 Docker Hub（若已配置 Secrets）
-        if: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: 组装目标镜像仓库列表
-        id: targets
+      - name: 检查是否配置了 Docker Hub Secrets
+        id: check_dockerhub
         shell: bash
         env:
           DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-          DH_HAS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
           {
             echo "images<<EOF"
             echo "ghcr.io/${GITHUB_REPOSITORY}"
-            if [ -n "${DH_USER}" ] && [ "${DH_HAS_TOKEN}" = "true" ]; then
+            if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
               echo "${DH_USER}/quark-auto-save-custom"
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - name: 登录 Docker Hub（若已配置 Secrets）
+        if: steps.check_dockerhub.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: 生成镜像标签
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ steps.targets.outputs.images }}
+          images: ${{ steps.check_dockerhub.outputs.images }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
