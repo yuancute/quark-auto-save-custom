@@ -82,8 +82,8 @@
   },
   "tasklist": [],
   "webui": {
-    "username": "",
-    "password": ""
+    "username": "admin",
+    "password": "admin123"
   },
   "crontab": "0 8,18,20 * * *",
   "source": {
