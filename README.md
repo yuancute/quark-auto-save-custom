@@ -1,8 +1,8 @@
 # quark-auto-save-custom
 
-从实际 NAS 运维中剥离出的 `quark-auto-save` 独立定制镜像项目，基于官方 `ghcr.io/cp0204/quark-auto-save:latest` 自动构建并发布 `linux/amd64` + `linux/arm64` 多架构镜像。
+从实际 NAS 运维中剥离出的 `quark-auto-save` 独立定制镜像项目，基于官方 Docker Hub 镜像 `cp0204/quark-auto-save:latest` 自动构建并发布 `linux/amd64` + `linux/arm64` 多架构镜像到 Docker Hub（`syz789654/quark-auto-save-custom:latest`）。
 
-以后在任何一台新 NAS 上搭建，只需复制本仓库的 [`docker-compose.yml`](docker-compose.yml) 和 `.env` 即可免源码一键部署。
+以后在任何一台新 NAS 上搭建，只需复制本仓库的 [`docker-compose.yml`](docker-compose.yml) 和 `.env` 即可免源码一键部署（原生支持 NAS 检测更新）。
 
 ## 包含的 5 项核心增强
 
@@ -24,7 +24,7 @@
    docker compose up -d
    ```
 
-> 若在 GitHub 仓库 Secrets 中配置了 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，GitHub Actions 也会自动同步推送到 Docker Hub，可将 `.env` 中的 `QUARK_CUSTOM_IMAGE` 改为 `<username>/quark-auto-save-custom:latest`。
+> GitHub Actions 需在仓库 Settings → Secrets 中配置 `DOCKERHUB_USERNAME`（`syz789654`）与 `DOCKERHUB_TOKEN` 以自动推送多架构镜像到 Docker Hub。
 
 ## 本地开发与回归测试
 

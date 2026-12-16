@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=ghcr.io/cp0204/quark-auto-save:latest
+ARG BASE_IMAGE=cp0204/quark-auto-save:latest
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.source="https://github.com/yuancute/quark-auto-save-custom"

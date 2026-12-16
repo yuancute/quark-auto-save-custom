@@ -5,8 +5,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        BASE_IMAGE: ${QUARK_BASE_IMAGE:-ghcr.io/cp0204/quark-auto-save:latest}
-    image: ${QUARK_CUSTOM_IMAGE:-ghcr.io/yuancute/quark-auto-save-custom:latest}
+        BASE_IMAGE: ${QUARK_BASE_IMAGE:-cp0204/quark-auto-save:latest}
+    image: ${QUARK_CUSTOM_IMAGE:-syz789654/quark-auto-save-custom:latest}
     container_name: quark-auto-save
     restart: always
     ports:

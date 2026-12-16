@@ -49,7 +49,7 @@ services:
       - nas-hub-net
 
   quark-auto-save:
-    image: ${QUARK_CUSTOM_IMAGE:-ghcr.io/yuancute/quark-auto-save-custom:latest}
+    image: ${QUARK_CUSTOM_IMAGE:-syz789654/quark-auto-save-custom:latest}
     container_name: quark-auto-save
     restart: always
     depends_on:

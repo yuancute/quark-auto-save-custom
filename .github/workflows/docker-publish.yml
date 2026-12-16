@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -52,7 +51,7 @@ jobs:
             -c 'python3 -m unittest discover -s /tests -p "test_*.py" -v'
 
   publish:
-    name: 构建并推送多架构镜像到 GHCR（可选 Docker Hub）
+    name: 构建并推送多架构镜像到 Docker Hub
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -65,36 +64,7 @@ jobs:
       - name: 启用 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: 登录 GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 检查是否配置了 Docker Hub Secrets
-        id: check_dockerhub
-        shell: bash
-        env:
-          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-          {
-            echo "images<<EOF"
-            echo "ghcr.io/${GITHUB_REPOSITORY}"
-            if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
-              echo "${DH_USER}/quark-auto-save-custom"
-            fi
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: 登录 Docker Hub（若已配置 Secrets）
-        if: steps.check_dockerhub.outputs.enabled == 'true'
+      - name: 登录 Docker Hub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -104,7 +74,8 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ steps.check_dockerhub.outputs.images }}
+          images: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/quark-auto-save-custom
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
