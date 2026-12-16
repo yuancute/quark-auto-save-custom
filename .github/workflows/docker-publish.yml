@@ -40,16 +40,16 @@ jobs:
       - name: 构建测试镜像并运行容器内全量接口测试
         run: |
           docker build -t quark-auto-save-custom:ci .
-          docker run --rm \
+          docker run --rm --entrypoint sh \
             -v "${PWD}/tests:/tests:ro" \
-            -e PYTHONPATH=/app \
+            -e PYTHONPATH=/app:/app/app \
             -e QAS_MAIN_PATH=/app/quark_auto_save.py \
             -e QAS_BACKEND_PATH=/app/app/run.py \
             -e QAS_RUN_PATH=/app/app/run.py \
             -e QAS_APP_ROOT=/app \
             -e ALIST_PLUGIN_PATH=/app/plugins/alist_sync.py \
             quark-auto-save-custom:ci \
-            sh -c "python3 -m unittest /tests/test_alist_sync.py /tests/test_scheduled_alist_sync.py /tests/test_regex_presets.py /tests/test_regex_api.py /tests/test_file_selection.py /tests/test_task_suggestions_source_isolation.py"
+            -c 'python3 -m unittest discover -s /tests -p "test_*.py" -v'
 
   publish:
     name: 构建并推送多架构镜像到 GHCR（可选 Docker Hub）
