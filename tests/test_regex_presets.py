@@ -198,6 +198,16 @@ class RegexPresetTests(unittest.TestCase):
         p2, r2 = rename.magic_regex_conv("$TV_EPISODE", "")
         self.assertEqual(rename.sub(p2, r2, "E09.mkv"), "示例.S01E09.mkv")
 
+    def test_cjk_attached_episodes_and_movie_sequel_safety(self):
+        rename = MagicRename()
+        rename.set_taskname("小猪佩奇")
+        pattern, replace = rename.magic_regex_conv("$TV_AUTO", "")
+        self.assertEqual(rename.sub(pattern, replace, "小猪佩奇第八季中文12.mp4"), "小猪佩奇.S08E12.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "小猪佩奇6中文17.mp4"), "小猪佩奇.S01E17.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "庆余年01.mp4"), "小猪佩奇.S01E01.mp4")
+        # Movie sequel with year must NOT match $TV_AUTO
+        self.assertIsNone(re.search(pattern, "流浪地球2.2023.2160p.mkv"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -194,6 +194,17 @@ class MediaFilterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mf.validate_task_filters({"dir_exclude": ["a"]})
 
+    def test_chinese_audio_vs_subtitle_and_folder_trailing_season(self):
+        self.assertEqual(mf.detect_languages("小猪佩奇第八季中文12.mp4")[0], {"mandarin"})
+        self.assertEqual(mf.detect_languages("小猪佩奇 英语版 1-7季（中英双语字幕版）")[0], {"english"})
+        self.assertEqual(mf.detect_languages("日剧.S01E01.中文字幕.mkv")[0], set())
+        self.assertEqual(mf.detect_languages("电影.简体中文.srt")[0], set())
+
+        self.assertEqual(mf.extract_season_from_path("/小猪佩奇6", "01.mp4", "小猪佩奇"), 6)
+        self.assertEqual(mf.extract_season_from_path("/小猪佩奇8", "01.mp4", "小猪佩奇"), 8)
+        self.assertIsNone(mf.extract_season_from_path("/小猪佩奇 英语版 1-7季", "01.mp4", "小猪佩奇"))
+        self.assertIsNone(mf.extract_season_from_path("/流浪地球2", "movie.mkv", "流浪地球2"))
+
     def test_webhook_dispatch_and_graceful_failure(self):
         with patch.dict(os.environ, {"NAS_HUB_WEBHOOK": "http://nas-hub:8000/api/notify"}, clear=False):
             with patch.object(mf.requests, "post", return_value=MockResponse({}, status=200)) as mock_post:

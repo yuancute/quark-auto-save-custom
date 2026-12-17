@@ -652,147 +652,152 @@
     <div class="modal" tabindex="-1" id="fileSelectModal">
       <div class="modal-dialog" :class="fileSelect.selectShare ? 'modal-xl' : 'modal-lg'">
         <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">
+          <div class="modal-header py-2 align-items-center">
+            <h5 class="modal-title d-flex align-items-center mb-0">
               <b v-if="fileSelect.previewRegex">正则处理预览</b>
-              <b v-else-if="fileSelect.selectDir">{{fileSelect.selectShare ? '确认目录、规则与落地路径' : '选择保存文件夹'}}</b>
+              <b v-else-if="fileSelect.selectDir">{{ fileSelect.selectShare ? ('配置与预览' + (currentModalTask && currentModalTask.taskname ? '：' + currentModalTask.taskname : '')) : '选择保存文件夹' }}</b>
               <b v-else>选择起始文件</b>
-              <div v-if="modalLoading || fileSelect.planLoading" class="spinner-border spinner-border-sm m-1" role="status"></div>
+              <div v-if="modalLoading || fileSelect.planLoading" class="spinner-border spinner-border-sm ml-2" role="status"></div>
             </h5>
             <button type="button" class="close" data-dismiss="modal" aria-label="Close">
               <span aria-hidden="true">&times;</span>
             </button>
           </div>
-          <div class="modal-body small">
-            <!-- 分享链接来源 -->
-            <div class="mb-2 row" v-if="fileSelect.switchShare">
-              <div class="col-sm-8">
-                <div>
-                  <b>名称：</b>
-                  <span :title="fileSelect.share.content">{{ fileSelect.share.taskname }}</span>
-                </div>
-                <div>
-                  <b>链接：</b>
-                  <a :href="fileSelect.share.shareurl" target="_blank" @click.stop>{{ fileSelect.share.shareurl }}</a>
-                  <span class="badge bg-transparent border border-success text-success ml-1">{{ fileSelect.share.source || "网络公开" }}</span>
-                  <span class="badge bg-transparent border border-info text-info ml-1" v-if="fileSelect.share.channel">{{ fileSelect.share.channel }}</span>
-                  <span class="text-muted ml-1" v-if="fileSelect.share.datetime">{{ fileSelect.share.datetime }}</span>
-                </div>
+          <div class="modal-body small pt-2">
+            <!-- 搜索结果来源切换（紧凑单行） -->
+            <div class="d-flex flex-wrap align-items-center justify-content-between mb-2 pb-2 border-bottom" style="gap: 0.5rem;" v-if="fileSelect.switchShare">
+              <div class="text-truncate" style="max-width: 75%;">
+                <span class="font-weight-bold mr-1" :title="fileSelect.share.content">{{ fileSelect.share.taskname }}</span>
+                <a :href="fileSelect.share.shareurl" target="_blank" @click.stop class="text-muted mr-1">{{ fileSelect.share.shareurl }}</a>
+                <span class="badge bg-transparent border border-success text-success">{{ fileSelect.share.source || "网络公开" }}</span>
+                <span class="badge bg-transparent border border-info text-info ml-1" v-if="fileSelect.share.channel">{{ fileSelect.share.channel }}</span>
               </div>
-              <div class="col-sm-4 text-right">
-                <div class="btn-group" title="资源搜索结果切换">
-                  <button type="button" class="btn btn-sm btn-outline-primary" @click="switchShare(-1)">上一个</button>
-                  <button type="button" class="btn btn-sm btn-outline-primary" @click="switchShare(1)">下一个</button>
-                </div>
+              <div class="btn-group btn-group-sm" title="资源搜索结果切换">
+                <button type="button" class="btn btn-outline-primary py-0 px-2" @click="switchShare(-1)">← 上一个源</button>
+                <button type="button" class="btn btn-outline-primary py-0 px-2" @click="switchShare(1)">下一个源 →</button>
               </div>
             </div>
-            <div class="alert alert-warning" v-if="fileSelect.error">{{ fileSelect.error }}</div>
+
+            <div class="alert alert-warning py-2" v-if="fileSelect.error">{{ fileSelect.error }}</div>
             <div v-else>
-              <!-- 统一现场配置栏：看清文件后直接调齐所有配置，无需回列表开高级设置 -->
-              <div class="border rounded bg-light px-3 py-2 mb-2" v-if="fileSelect.selectShare && currentModalTask">
-                <div class="d-flex flex-wrap align-items-center" style="gap: 0.65rem;">
-                  <div class="d-flex align-items-center">
-                    <span class="mr-1 font-weight-bold">规则：</span>
-                    <select class="form-control form-control-sm" style="width: auto; max-width: 240px;" :value="isRegexPreset(currentModalTask.pattern) ? currentModalTask.pattern : ''" @change="onSharePresetChange($event.target.value)" aria-label="弹窗内选择命名规则">
-                      <option value="">{{ currentModalTask.pattern ? '自定义（' + currentModalTask.pattern + '）' : '默认（不过滤）' }}</option>
-                      <optgroup v-for="group in regexOptionGroups" :key="'modal_' + group.label" :label="group.label">
-                        <option v-for="option in group.options" :key="'modal_' + option.key" :value="option.key" :title="option.example">{{ option.label }}</option>
-                      </optgroup>
-                    </select>
-                  </div>
-                  <div class="d-flex align-items-center">
-                    <span class="mr-1 font-weight-bold">语言：</span>
-                    <select class="form-control form-control-sm" style="width: auto; min-width: 125px;" v-model="currentModalTask.lang_prefer" @change="onShareFilterChange()">
-                      <option value="">不限语言</option>
-                      <option v-for="lang in languageOptions" :key="lang.key" :value="lang.key">{{ lang.label }}</option>
-                    </select>
-                  </div>
-                  <label class="mb-0" title="自动跳过预告、花絮、特辑、广告等">
-                    <input type="checkbox" v-model="currentModalTask.exclude_extras" @change="onShareFilterChange()">&nbsp;去花絮
-                  </label>
-                  <label class="mb-0" title="自动按季归档到 Season 01 / Season 02 目录并重命名">
-                    <input type="checkbox" v-model="currentModalTask.organize_seasons" @change="onShareOrganizeSeasonsChange()">&nbsp;按季归档
-                  </label>
-                  <label class="mb-0" v-if="currentModalTask.addition && currentModalTask.addition.alist_sync">
-                    <input type="checkbox" v-model="currentModalTask.addition.alist_sync.enable" @change="onSharePathChange()">&nbsp;同步到 NAS
-                  </label>
-                  <button type="button" class="btn btn-link btn-sm p-0 ml-auto" @click="fileSelect.showAdvancedFilters = !fileSelect.showAdvancedFilters">
-                    <i class="bi bi-sliders mr-1"></i>{{ fileSelect.showAdvancedFilters ? '收起更多筛选 ▴' : '更多筛选 ▾' }}
-                  </button>
-                </div>
-
-                <!-- 目标路径行：夸克路径 + NAS 路径 -->
-                <div class="form-row align-items-center mt-2 pt-2 border-top">
-                  <div class="col-md-6 mb-1 mb-md-0">
-                    <div class="input-group input-group-sm">
-                      <div class="input-group-prepend"><span class="input-group-text">夸克路径</span></div>
-                      <input type="text" class="form-control" v-model="currentModalTask.savepath" @change="onSharePathChange()" placeholder="/NAS/电视剧/剧名">
-                    </div>
-                  </div>
-                  <div class="col-md-6" v-if="currentModalTask.addition && currentModalTask.addition.alist_sync && currentModalTask.addition.alist_sync.enable">
-                    <div class="input-group input-group-sm">
-                      <div class="input-group-prepend"><span class="input-group-text">NAS路径</span></div>
-                      <input type="text" class="form-control" v-model="currentModalTask.addition.alist_sync.save_path" @change="onSharePathChange()" placeholder="留空则跟随夸克路径">
-                    </div>
-                  </div>
-                  <div class="col-md-6 text-muted" v-else>
-                    <span>未开启 NAS 同步（仅转存到上方夸克网盘路径）</span>
-                  </div>
-                </div>
-
-                <!-- 折叠的进阶筛选（关键词 / 排除目录 / 手动勾选个别文件） -->
-                <div class="mt-2 pt-2 border-top" v-if="fileSelect.showAdvancedFilters">
-                  <div class="form-row mb-2">
-                    <div class="col-md-4 mb-1 mb-md-0">
-                      <input type="text" class="form-control form-control-sm" v-model="currentModalTask.include_keywords" @change="onShareFilterChange()" placeholder="包含关键词（如 1080p|4K）">
-                    </div>
-                    <div class="col-md-4 mb-1 mb-md-0">
-                      <input type="text" class="form-control form-control-sm" v-model="currentModalTask.exclude_keywords" @change="onShareFilterChange()" placeholder="排除关键词（如 粤语|试看）">
-                    </div>
-                    <div class="col-md-4">
-                      <input type="text" class="form-control form-control-sm" v-model="currentModalTask.dir_exclude" @change="onShareFilterChange()" placeholder="排除子目录（如 花絮|合集）">
-                    </div>
-                  </div>
-                  <div class="d-flex flex-wrap align-items-center" style="gap: 0.75rem;">
-                    <label class="mb-0" title="递归进入子目录转存时也自动按正则与父目录季号重命名">
-                      <input type="checkbox" v-model="currentModalTask.recursive_rename" @change="onShareFilterChange()">&nbsp;子目录也重命名
-                    </label>
-                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" v-if="canSelectTransferFiles" @click="fileSelect.showManualSelect = !fileSelect.showManualSelect; fileSelect.activeView = 'files'">
-                      {{ fileSelect.showManualSelect || fileSelect.selectedFids.length ? '收起手动勾选文件' : '手动勾选个别文件' }}
+              <!-- 顶部步骤栏 + 精简单行核心配置栏 -->
+              <template v-if="fileSelect.selectShare && currentModalTask">
+                <div class="d-flex flex-wrap align-items-center justify-content-between mb-2" style="gap: 0.5rem;" v-if="!fileSelect.previewRegex">
+                  <div class="btn-group btn-group-sm" role="group" aria-label="配置步骤">
+                    <button type="button" class="btn" :class="fileSelect.activeView === 'files' ? 'btn-primary' : 'btn-outline-secondary'" @click="fileSelect.activeView = 'files'">
+                      <i class="bi bi-folder2-open mr-1"></i>① 选择目录
+                    </button>
+                    <button type="button" class="btn" :class="fileSelect.activeView === 'plan' ? 'btn-primary' : 'btn-outline-secondary'" @click="openTransferPlanPreview()">
+                      <i class="bi bi-eye mr-1"></i>② 预览网盘 &amp; NAS 路径
+                      <span v-if="fileSelect.planPreview && fileSelect.planPreview.summary" class="badge ml-1" :class="fileSelect.planPreview.summary.has_conflicts ? 'badge-danger' : 'badge-light text-success'">
+                        {{ fileSelect.planPreview.summary.transfer_count }}
+                      </span>
                     </button>
                   </div>
+                  <div class="text-muted text-truncate" style="max-width: 55%;" :title="'夸克：' + currentModalTask.savepath">
+                    <i class="bi bi-cloud mr-1 text-primary"></i>{{ currentModalTask.savepath }}
+                    <template v-if="currentModalTask.addition && currentModalTask.addition.alist_sync && currentModalTask.addition.alist_sync.enable">
+                      <span class="mx-1">→</span>
+                      <i class="bi bi-hdd-network mr-1 text-success"></i>{{ currentModalTask.addition.alist_sync.save_path || currentModalTask.savepath }}
+                    </template>
+                  </div>
                 </div>
 
-                <!-- 自动检测到多语言快捷栏（兼容当前目录与子目录递归检测） -->
-                <div class="d-flex flex-wrap align-items-center mt-2 pt-2 border-top" style="gap: 0.4rem;" v-if="effectiveDetectedLanguages.length > 1 && !currentModalTask.lang_prefer">
-                  <span class="text-info"><i class="bi bi-translate mr-1"></i>检测到多语言，点此只保留一种（追更自动生效）：</span>
-                  <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" v-for="langKey in effectiveDetectedLanguages" :key="langKey" @click="quickSelectShareLanguage(langKey)">
-                    {{ getLanguageShortLabel(langKey) }}
-                  </button>
+                <!-- 精简单行核心配置栏：分类（联动目录） + 语言 + 规则 + 3 个核心开关 + 折叠高级 -->
+                <div class="border rounded bg-light px-3 py-2 mb-2">
+                  <div class="d-flex flex-wrap align-items-center" style="gap: 0.6rem;">
+                    <div class="d-flex align-items-center">
+                      <span class="mr-1 text-muted">分类</span>
+                      <select class="form-control form-control-sm" style="width: auto;" :value="currentModalTaskCategory" @change="onShareCategoryChange($event.target.value)" aria-label="选择媒体分类与目录">
+                        <option value="" disabled v-if="!currentModalTaskCategory">自定义路径</option>
+                        <option v-for="cat in taskCategoryOptions" :key="'cat_' + cat" :value="cat">{{ cat }}</option>
+                      </select>
+                    </div>
+                    <div class="d-flex align-items-center">
+                      <span class="mr-1 text-muted">语言</span>
+                      <select class="form-control form-control-sm" style="width: auto;" v-model="currentModalTask.lang_prefer" @change="onShareFilterChange()">
+                        <option value="">不限</option>
+                        <option v-for="lang in languageOptions" :key="lang.key" :value="lang.key">{{ lang.label }}</option>
+                      </select>
+                    </div>
+                    <div class="d-flex align-items-center">
+                      <span class="mr-1 text-muted">规则</span>
+                      <select class="form-control form-control-sm" style="width: auto; max-width: 210px;" :value="isRegexPreset(currentModalTask.pattern) ? currentModalTask.pattern : ''" @change="onSharePresetChange($event.target.value)" aria-label="弹窗内选择命名规则">
+                        <option value="">{{ currentModalTask.pattern ? '自定义规则' : '不过滤' }}</option>
+                        <optgroup v-for="group in regexOptionGroups" :key="'modal_' + group.label" :label="group.label">
+                          <option v-for="option in group.options" :key="'modal_' + option.key" :value="option.key" :title="option.example">{{ option.label }}</option>
+                        </optgroup>
+                      </select>
+                      <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ml-1" v-if="modalRecommendedRule && modalRecommendedRule.key !== currentModalTask.pattern" :disabled="fileSelect.selectionBusy" @click="onSharePresetChange(modalRecommendedRule.key)" :title="'推荐规则：' + modalRecommendedRule.label">
+                        推荐 {{ modalRecommendedRule.key }}
+                      </button>
+                    </div>
+                    <label class="mb-0" title="自动跳过预告、花絮、特辑、广告等">
+                      <input type="checkbox" v-model="currentModalTask.exclude_extras" @change="onShareFilterChange()">&nbsp;去花絮
+                    </label>
+                    <label class="mb-0" title="按季归档到 Season 01 / Season 02 目录；取消则保留原分享子文件夹">
+                      <input type="checkbox" v-model="currentModalTask.organize_seasons" @change="onShareOrganizeSeasonsChange()">&nbsp;按季归档
+                    </label>
+                    <label class="mb-0" v-if="currentModalTask.addition && currentModalTask.addition.alist_sync">
+                      <input type="checkbox" v-model="currentModalTask.addition.alist_sync.enable" @change="onSharePathChange()">&nbsp;同步NAS
+                    </label>
+                    <button type="button" class="btn btn-link btn-sm p-0 ml-auto text-secondary" @click="fileSelect.showAdvancedFilters = !fileSelect.showAdvancedFilters">
+                      <i class="bi bi-sliders mr-1"></i>{{ fileSelect.showAdvancedFilters ? '收起 ▴' : '路径与高级 ▾' }}
+                    </button>
+                  </div>
+
+                  <!-- 多语言快捷点选（仅在检测到多种语言且未限定语言时显示） -->
+                  <div class="d-flex flex-wrap align-items-center mt-2 pt-2 border-top" style="gap: 0.4rem;" v-if="effectiveDetectedLanguages.length > 1 && !currentModalTask.lang_prefer">
+                    <span class="text-info"><i class="bi bi-translate mr-1"></i>检测到多语言，点选保留其一（追更自动生效）：</span>
+                    <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" v-for="langKey in effectiveDetectedLanguages" :key="langKey" @click="quickSelectShareLanguage(langKey)">
+                      {{ getLanguageShortLabel(langKey) }}
+                    </button>
+                  </div>
+
+                  <!-- 折叠抽屉：自定义路径 + 关键词筛选 + 高级选项 -->
+                  <div class="mt-2 pt-2 border-top" v-if="fileSelect.showAdvancedFilters">
+                    <div class="form-row mb-2">
+                      <div class="col-md-6 mb-1 mb-md-0">
+                        <div class="input-group input-group-sm">
+                          <div class="input-group-prepend"><span class="input-group-text">夸克路径</span></div>
+                          <input type="text" class="form-control" v-model="currentModalTask.savepath" @change="onSharePathChange()" placeholder="/NAS/电视剧/剧名">
+                        </div>
+                      </div>
+                      <div class="col-md-6" v-if="currentModalTask.addition && currentModalTask.addition.alist_sync && currentModalTask.addition.alist_sync.enable">
+                        <div class="input-group input-group-sm">
+                          <div class="input-group-prepend"><span class="input-group-text">NAS路径</span></div>
+                          <input type="text" class="form-control" v-model="currentModalTask.addition.alist_sync.save_path" @change="onSharePathChange()" placeholder="留空则跟随夸克路径">
+                        </div>
+                      </div>
+                    </div>
+                    <div class="form-row mb-2">
+                      <div class="col-md-4 mb-1 mb-md-0">
+                        <input type="text" class="form-control form-control-sm" v-model="currentModalTask.include_keywords" @change="onShareFilterChange()" placeholder="包含关键词（如 1080p|4K）">
+                      </div>
+                      <div class="col-md-4 mb-1 mb-md-0">
+                        <input type="text" class="form-control form-control-sm" v-model="currentModalTask.exclude_keywords" @change="onShareFilterChange()" placeholder="排除关键词（如 粤语|试看）">
+                      </div>
+                      <div class="col-md-4">
+                        <input type="text" class="form-control form-control-sm" v-model="currentModalTask.dir_exclude" @change="onShareFilterChange()" placeholder="排除子目录（如 花絮|合集）">
+                      </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center" style="gap: 0.75rem;">
+                      <label class="mb-0"><input type="checkbox" v-model="fileSelect.autoRegex" @change="requestRegexAdvice()">&nbsp;自动识别重命名</label>
+                      <label class="mb-0" title="递归进入子目录转存时也自动按正则与父目录季号重命名">
+                        <input type="checkbox" v-model="currentModalTask.recursive_rename" @change="onShareFilterChange()">&nbsp;子目录也重命名
+                      </label>
+                      <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" v-if="canSelectTransferFiles" @click="fileSelect.showManualSelect = !fileSelect.showManualSelect; fileSelect.activeView = 'files'">
+                        {{ fileSelect.showManualSelect || fileSelect.selectedFids.length ? '收起手动勾选文件' : '手动勾选个别文件' }}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </template>
 
-              <!-- 视图切换：浏览目录 vs 预览夸克 & NAS 落地路径 -->
-              <ul class="nav nav-tabs mb-2" v-if="fileSelect.selectShare && !fileSelect.previewRegex">
-                <li class="nav-item">
-                  <a class="nav-link py-1" :class="{ active: fileSelect.activeView === 'files' }" href="#" @click.prevent="fileSelect.activeView = 'files'">
-                    <i class="bi bi-folder2-open mr-1"></i>1. 选择目录与文件
-                  </a>
-                </li>
-                <li class="nav-item">
-                  <a class="nav-link py-1" :class="{ active: fileSelect.activeView === 'plan' }" href="#" @click.prevent="openTransferPlanPreview()">
-                    <i class="bi bi-eye mr-1"></i>2. 预览保存路径（网盘 &amp; NAS）
-                    <span v-if="fileSelect.planPreview && fileSelect.planPreview.summary" class="badge ml-1" :class="fileSelect.planPreview.summary.has_conflicts ? 'badge-danger' : 'badge-success'">
-                      {{ fileSelect.planPreview.summary.transfer_count }}
-                    </span>
-                  </a>
-                </li>
-              </ul>
-
-              <!-- 视图 2：夸克网盘 & NAS 最终保存路径预览（Dry-Run） -->
+              <!-- 视图 ②：夸克网盘 & NAS 最终保存路径预览（Dry-Run） -->
               <div v-if="fileSelect.selectShare && !fileSelect.previewRegex && fileSelect.activeView === 'plan'">
                 <div v-if="fileSelect.planLoading" class="text-center py-4 text-muted">
-                  <div class="spinner-border spinner-border-sm mr-2" role="status"></div>正在模拟扫描目录并计算夸克网盘与 NAS 保存路径（不会实际写入）…
+                  <div class="spinner-border spinner-border-sm mr-2" role="status"></div>正在扫描目录并计算夸克与 NAS 落地路径（只读预览，不会写入）…
                 </div>
                 <div v-else-if="fileSelect.planError" class="alert alert-danger py-2">
                   {{ fileSelect.planError }}
@@ -801,48 +806,39 @@
                 <template v-else-if="fileSelect.planPreview">
                   <div class="alert alert-danger py-2 mb-2" v-if="fileSelect.planPreview.summary.has_conflicts">
                     <i class="bi bi-exclamation-triangle-fill mr-1"></i>
-                    发现 <b>{{ fileSelect.planPreview.summary.conflict_count }}</b> 个目标文件名冲突！建议在上方切换为「<b>视频 + 字幕（保留原名）</b>」或选择单一语言后再执行。
+                    发现 <b>{{ fileSelect.planPreview.summary.conflict_count }}</b> 个目标文件名冲突！建议切换语言或改为「保留原名」后再执行。
                   </div>
-                  <div class="d-flex flex-wrap align-items-center justify-content-between border rounded px-3 py-2 mb-2 bg-white" style="gap: 0.5rem;">
-                    <div class="d-flex flex-wrap align-items-center" style="gap: 0.5rem;">
-                      <span class="badge badge-success px-2 py-1">将转存 {{ fileSelect.planPreview.summary.transfer_count }} 个文件</span>
-                      <span class="badge badge-secondary px-2 py-1">跳过 {{ fileSelect.planPreview.summary.skipped_count }} 个文件 / {{ fileSelect.planPreview.summary.dir_skipped_count }} 个目录</span>
-                      <span class="badge badge-warning px-2 py-1" v-if="fileSelect.planPreview.summary.truncated">目录较大，仅预览前 300 项</span>
-                      <span v-if="fileSelect.planPreview.recommended_rule && currentModalTask && fileSelect.planPreview.recommended_rule.key !== currentModalTask.pattern" class="text-info">
-                        推荐规则：<code>{{ fileSelect.planPreview.recommended_rule.key }}</code>
-                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ml-1" @click="onSharePresetChange(fileSelect.planPreview.recommended_rule.key)">切换为此规则</button>
+                  <div class="d-flex flex-wrap align-items-center justify-content-between mb-2" style="gap: 0.5rem;">
+                    <div class="d-flex flex-wrap align-items-center" style="gap: 0.4rem;">
+                      <span class="badge badge-success px-2 py-1">将转存 {{ fileSelect.planPreview.summary.transfer_count }}</span>
+                      <span class="badge badge-secondary px-2 py-1">跳过 {{ fileSelect.planPreview.summary.skipped_count }} 文件 / {{ fileSelect.planPreview.summary.dir_skipped_count }} 目录</span>
+                      <span class="badge badge-light border text-dark px-2 py-1" v-if="fileSelect.planPreview.summary.quark_dirs.length" :title="fileSelect.planPreview.summary.quark_dirs.join('\n')">
+                        <i class="bi bi-folder-check mr-1 text-primary"></i>{{ fileSelect.planPreview.summary.quark_dirs.length }} 个目标目录
                       </span>
+                      <span class="badge badge-warning px-2 py-1" v-if="fileSelect.planPreview.summary.truncated">仅预览前 300 项</span>
                     </div>
-                    <div class="btn-group btn-group-sm">
-                      <button type="button" class="btn" :class="fileSelect.planFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'all'">全部 ({{ fileSelect.planPreview.items.length }})</button>
-                      <button type="button" class="btn" :class="fileSelect.planFilter === 'transfer' ? 'btn-success' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'transfer'">将转存 ({{ fileSelect.planPreview.summary.transfer_count }})</button>
-                      <button type="button" class="btn" :class="fileSelect.planFilter === 'skipped' ? 'btn-secondary' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'skipped'">已跳过 ({{ fileSelect.planPreview.summary.skipped_count + fileSelect.planPreview.summary.dir_skipped_count }})</button>
-                    </div>
-                  </div>
-                  <div class="border rounded bg-light px-3 py-2 mb-2" v-if="fileSelect.planPreview.summary.quark_dirs.length">
-                    <div class="mb-1">
-                      <b><i class="bi bi-cloud-check mr-1 text-primary"></i>夸克网盘落地目录：</b>
-                      <span v-for="qdir in fileSelect.planPreview.summary.quark_dirs" :key="'qd_' + qdir" class="badge badge-light border text-dark mr-1">{{ qdir }}</span>
-                    </div>
-                    <div>
-                      <b><i class="bi bi-hdd-network mr-1 text-success"></i>NAS 同步落地目录：</b>
-                      <template v-if="fileSelect.planPreview.summary.alist_enabled">
-                        <span v-for="ndir in fileSelect.planPreview.summary.nas_dirs" :key="'nd_' + ndir" class="badge badge-light border text-success mr-1">{{ fileSelect.planPreview.summary.nas_mount_known ? ndir : '（NAS同步根）' + ndir }}</span>
-                      </template>
-                      <span v-else class="text-muted">未开启同步到 NAS</span>
+                    <div class="d-flex align-items-center" style="gap: 0.4rem;">
+                      <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn py-0 px-2" :class="fileSelect.planFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'all'">全部 ({{ fileSelect.planPreview.items.length }})</button>
+                        <button type="button" class="btn py-0 px-2" :class="fileSelect.planFilter === 'transfer' ? 'btn-success' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'transfer'">将转存 ({{ fileSelect.planPreview.summary.transfer_count }})</button>
+                        <button type="button" class="btn py-0 px-2" :class="fileSelect.planFilter === 'skipped' ? 'btn-secondary' : 'btn-outline-secondary'" @click="fileSelect.planFilter = 'skipped'">已跳过 ({{ fileSelect.planPreview.summary.skipped_count + fileSelect.planPreview.summary.dir_skipped_count }})</button>
+                      </div>
+                      <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="loadTransferPlanPreview()" title="刷新预览">
+                        <i class="bi bi-arrow-clockwise"></i>
+                      </button>
                     </div>
                   </div>
-                  <div v-if="!filteredPlanItems.length" class="text-center text-muted py-3 border rounded">
+                  <div v-if="!filteredPlanItems.length" class="text-center text-muted py-4 border rounded">
                     当前筛选下暂无条目。
                   </div>
-                  <div v-else class="table-responsive" style="max-height: 46vh; overflow-y: auto;">
+                  <div v-else class="table-responsive border rounded" style="max-height: 50vh; overflow-y: auto;">
                     <table class="table table-sm table-hover mb-0">
                       <thead class="thead-light">
                         <tr>
-                          <th style="width: 26%;">源文件 / 目录</th>
-                          <th style="width: 32%;">夸克网盘最终路径</th>
-                          <th style="width: 28%;">NAS 同步最终路径</th>
-                          <th style="width: 14%;">状态</th>
+                          <th style="width: 28%;">源文件 / 目录</th>
+                          <th style="width: 31%;">夸克网盘路径</th>
+                          <th style="width: 29%;">NAS 同步路径</th>
+                          <th style="width: 12%;">状态</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -859,9 +855,9 @@
                             <span v-else class="text-muted">{{ fileSelect.planPreview.summary.alist_enabled ? '—' : '未开启同步' }}</span>
                           </td>
                           <td>
-                            <span v-if="item.conflict" class="badge badge-danger" :title="item.reason">冲突</span>
-                            <span v-else-if="item.status === 'transfer'" class="badge badge-success">将转存</span>
-                            <span v-else class="badge badge-secondary" :title="item.reason">跳过</span>
+                            <span v-if="item.conflict" class="badge badge-danger text-nowrap" :title="item.reason">冲突</span>
+                            <span v-else-if="item.status === 'transfer'" class="badge badge-success text-nowrap">将转存</span>
+                            <span v-else class="badge badge-secondary text-nowrap" :title="item.reason">跳过</span>
                             <div v-if="item.reason" class="small" :class="item.conflict ? 'text-danger' : 'text-muted'">{{ item.reason }}</div>
                           </td>
                         </tr>
@@ -871,38 +867,15 @@
                 </template>
               </div>
 
-              <!-- 视图 1：目录浏览与文件列表 -->
+              <!-- 视图 ①：目录浏览与文件列表 -->
               <div v-show="!fileSelect.selectShare || fileSelect.previewRegex || fileSelect.activeView === 'files'">
-                <!-- 精简自动重命名状态行 -->
-                <div class="border rounded px-3 py-2 mb-2" v-if="fileSelect.selectShare && currentModalTask">
-                  <div class="d-flex flex-wrap align-items-center" style="gap: 0.5rem;">
-                    <label class="mb-0"><input type="checkbox" v-model="fileSelect.autoRegex" @change="requestRegexAdvice()"> 自动识别重命名</label>
-                    <span class="text-muted" v-if="fileSelect.regexLoading">正在识别文件名…</span>
-                    <template v-else-if="fileSelect.regexAdvice">
-                      <span v-if="fileSelect.regexAdvice.key">
-                        <span class="badge badge-info">{{ fileSelect.regexAdvice.label }}</span>
-                        <code class="ml-1">{{ fileSelect.regexAdvice.key }}</code>
-                        <span class="text-muted ml-1">({{ fileSelect.regexAdvice.matched_count }}/{{ fileSelect.regexAdvice.total_count }})</span>
-                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ml-1" :disabled="fileSelect.selectionBusy" @click="useRegexAdvice()">立即应用</button>
-                      </span>
-                      <span v-else class="text-muted">{{ fileSelect.regexAdvice.reason }}</span>
-                    </template>
-                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ml-auto" :disabled="modalLoading || fileSelect.regexLoading || fileSelect.selectionBusy" @click="previewCurrentRegex()">刷新预览</button>
-                  </div>
-                  <div v-if="fileSelect.regexAdvice && fileSelect.regexAdvice.preview && fileSelect.regexAdvice.preview.length" class="mt-1 pt-1 border-top">
-                    <div v-for="sample in fileSelect.regexAdvice.preview.slice(0, 2)" :key="sample.file_name" class="text-break text-muted">
-                      {{ sample.file_name }} <span>→</span> <span class="text-success">{{ sample.file_name_re }}</span>
-                    </div>
-                  </div>
-                </div>
-
                 <!-- 手动勾选个别文件（默认收起） -->
                 <div class="border rounded p-2 mb-2" v-if="canSelectTransferFiles && (fileSelect.showManualSelect || fileSelect.selectedFids.length)">
-                  <div class="d-flex flex-wrap align-items-center">
-                    <input type="search" class="form-control form-control-sm mr-2 mb-1" style="max-width: 260px" v-model="fileSelect.filenameFilter" placeholder="搜索文件名，如：国语" aria-label="搜索转存文件名">
-                    <button type="button" class="btn btn-outline-primary btn-sm mr-2 mb-1" :disabled="modalLoading || fileSelect.selectionBusy" @click="selectVisibleTransferFiles()">勾选当前列表</button>
-                    <button type="button" class="btn btn-outline-secondary btn-sm mb-1" :disabled="modalLoading || fileSelect.selectionBusy" @click="clearTransferFileSelection()">清空</button>
-                    <span class="text-muted ml-2 mb-1">{{ fileSelect.selectedFids.length ? '已勾选 ' + fileSelect.selectedFids.length + ' 个文件（静态范围，追更新集建议使用上方语言筛选）' : '未勾选：按上方智能规则转存全部' }}</span>
+                  <div class="d-flex flex-wrap align-items-center" style="gap: 0.4rem;">
+                    <input type="search" class="form-control form-control-sm" style="max-width: 240px" v-model="fileSelect.filenameFilter" placeholder="搜索文件名，如：国语" aria-label="搜索转存文件名">
+                    <button type="button" class="btn btn-outline-primary btn-sm" :disabled="modalLoading || fileSelect.selectionBusy" @click="selectVisibleTransferFiles()">勾选当前列表</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="modalLoading || fileSelect.selectionBusy" @click="clearTransferFileSelection()">清空</button>
+                    <span class="text-muted">{{ fileSelect.selectedFids.length ? '已勾选 ' + fileSelect.selectedFids.length + ' 个文件' : '未勾选（按规则自动转存）' }}</span>
                   </div>
                 </div>
                 <div class="alert alert-warning py-2 mb-2" v-if="fileSelect.selectShare && !modalLoading && missingSelectedFids.length">有 {{ missingSelectedFids.length }} 个已勾选文件未在当前目录中找到，请重新选择或清空。</div>
@@ -918,7 +891,7 @@
                 </div>
                 <!-- 面包屑导航 -->
                 <nav aria-label="breadcrumb" v-if="fileSelect.selectDir || fileSelect.selectShare">
-                  <ol class="breadcrumb py-2 mb-2">
+                  <ol class="breadcrumb py-1 px-2 mb-2">
                     <li class="breadcrumb-item cursor-pointer" @click="navigateTo('0','/')"><i class="bi bi-house-door"></i></li>
                     <li v-for="(item, index) in fileSelect.paths" class="breadcrumb-item">
                       <a v-if="index != fileSelect.paths.length - 1" href="#" @click="navigateTo(item.fid, item.name)">{{ item.name }}</a>
@@ -927,56 +900,57 @@
                   </ol>
                 </nav>
                 <!-- 文件列表 -->
-                <table class="table table-hover table-sm">
-                  <thead>
-                    <tr>
-                      <th scope="col" v-if="canSelectTransferFiles && (fileSelect.showManualSelect || fileSelect.selectedFids.length)">选择</th>
-                      <th scope="col" class="cursor-pointer" @click="sortFileList('file_name')">
-                        文件名
-                        <span v-if="fileSelect.sortBy === 'file_name'">{{ fileSelect.sortOrder === "asc" ? "↑" : "↓" }}</span>
-                      </th>
-                      <th scope="col" v-if="fileSelect.selectShare">
-                        当前规则效果
-                      </th>
-                      <template v-if="!fileSelect.previewRegex">
-                        <th scope="col">
-                          大小
+                <div class="table-responsive border rounded" style="max-height: 50vh; overflow-y: auto;">
+                  <table class="table table-hover table-sm mb-0">
+                    <thead class="thead-light">
+                      <tr>
+                        <th scope="col" v-if="canSelectTransferFiles && (fileSelect.showManualSelect || fileSelect.selectedFids.length)">选择</th>
+                        <th scope="col" class="cursor-pointer" @click="sortFileList('file_name')">
+                          文件名
+                          <span v-if="fileSelect.sortBy === 'file_name'">{{ fileSelect.sortOrder === "asc" ? "↑" : "↓" }}</span>
                         </th>
-                        <th scope="col" class="cursor-pointer" @click="sortFileList('updated_at')">
-                          修改日期
-                          <span v-if="fileSelect.sortBy === 'updated_at'">{{ fileSelect.sortOrder === "asc" ? "↑" : "↓" }}</span>
+                        <th scope="col" v-if="fileSelect.selectShare">
+                          重命名预览
                         </th>
-                        <th scope="col" v-if="!fileSelect.selectShare">
-                          操作
-                        </th>
-                      </template>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="file in visibleFileList" :key="file.fid" @click="handleFileRow(file)" :class="{'cursor-pointer': file.dir || !fileSelect.selectDir || canSelectTransferFiles}">
-                      <td v-if="canSelectTransferFiles && (fileSelect.showManualSelect || fileSelect.selectedFids.length)"><input v-if="!file.dir" type="checkbox" :checked="fileSelect.selectedFids.includes(file.fid)" :disabled="modalLoading || fileSelect.selectionBusy" :aria-label="'选择转存 ' + file.file_name" @click.stop @change="setTransferFileSelected(file, $event.target.checked)"></td>
-                      <td :class="{'text-muted': fileSelect.selectShare && !file.file_name_re && !file.file_name_saved}"><i class="bi mr-1" :class="file.dir ? 'bi-folder-fill text-warning' : 'bi-file-earmark'"></i>{{file.file_name}}</td>
-                      <td v-if="fileSelect.selectShare" :class="filePreviewClass(file)">{{ filePreviewText(file) }}</td>
-                      <template v-if="!fileSelect.previewRegex">
-                        <td v-if="file.dir">{{ file.include_items }}项</td>
-                        <td v-else>{{file.size | size}}</td>
-                        <td>{{file.updated_at | ts2date}}</td>
-                        <td v-if="!fileSelect.selectShare"><a class="cursor-pointer text-muted" @click.stop.prevent="deleteFile(file.fid, file.file_name, file.dir)">删除</a></td>
-                      </template>
-                    </tr>
-                  </tbody>
-                </table>
+                        <template v-if="!fileSelect.previewRegex">
+                          <th scope="col">大小</th>
+                          <th scope="col" class="cursor-pointer" @click="sortFileList('updated_at')">
+                            修改日期
+                            <span v-if="fileSelect.sortBy === 'updated_at'">{{ fileSelect.sortOrder === "asc" ? "↑" : "↓" }}</span>
+                          </th>
+                          <th scope="col" v-if="!fileSelect.selectShare">操作</th>
+                        </template>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="file in visibleFileList" :key="file.fid" @click="handleFileRow(file)" :class="{'cursor-pointer': file.dir || !fileSelect.selectDir || canSelectTransferFiles}">
+                        <td v-if="canSelectTransferFiles && (fileSelect.showManualSelect || fileSelect.selectedFids.length)"><input v-if="!file.dir" type="checkbox" :checked="fileSelect.selectedFids.includes(file.fid)" :disabled="modalLoading || fileSelect.selectionBusy" :aria-label="'选择转存 ' + file.file_name" @click.stop @change="setTransferFileSelected(file, $event.target.checked)"></td>
+                        <td :class="{'text-muted': fileSelect.selectShare && !file.file_name_re && !file.file_name_saved}"><i class="bi mr-1" :class="file.dir ? 'bi-folder-fill text-warning' : 'bi-file-earmark'"></i>{{file.file_name}}</td>
+                        <td v-if="fileSelect.selectShare" :class="filePreviewClass(file)">{{ filePreviewText(file) }}</td>
+                        <template v-if="!fileSelect.previewRegex">
+                          <td v-if="file.dir">{{ file.include_items }}项</td>
+                          <td v-else>{{file.size | size}}</td>
+                          <td>{{file.updated_at | ts2date}}</td>
+                          <td v-if="!fileSelect.selectShare"><a class="cursor-pointer text-muted" @click.stop.prevent="deleteFile(file.fid, file.file_name, file.dir)">删除</a></td>
+                        </template>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
-          <div class="modal-footer" v-if="fileSelect.selectDir && !fileSelect.previewRegex">
+          <div class="modal-footer py-2" v-if="fileSelect.selectDir && !fileSelect.previewRegex">
             <template v-if="fileSelect.selectShare">
-              <button type="button" class="btn btn-outline-info btn-sm mr-auto" :disabled="modalLoading || fileSelect.planLoading || fileSelect.selectionBusy" @click="openTransferPlanPreview()">
-                <i class="bi bi-eye mr-1"></i>{{ fileSelect.activeView === 'plan' ? '刷新路径预览' : '预览网盘与 NAS 路径' }}
+              <button type="button" class="btn btn-outline-primary btn-sm mr-auto" v-if="fileSelect.activeView === 'files'" :disabled="modalLoading || fileSelect.planLoading || fileSelect.selectionBusy" @click="openTransferPlanPreview()">
+                下一步：预览网盘 &amp; NAS 路径 <i class="bi bi-arrow-right ml-1"></i>
               </button>
-              <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="modalLoading || fileSelect.regexLoading || fileSelect.selectionBusy" @click="selectCurrentFolder()">{{ fileSelect.selectionBusy ? '正在处理…' : (fileSelect.selectedFids.length ? '仅保存（' + fileSelect.selectedFids.length + ' 个文件）' : '仅确认目录') }}</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm mr-auto" v-else @click="fileSelect.activeView = 'files'">
+                <i class="bi bi-arrow-left mr-1"></i>返回选择目录
+              </button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="modalLoading || fileSelect.regexLoading || fileSelect.selectionBusy" @click="selectCurrentFolder()">{{ fileSelect.selectionBusy ? '处理中…' : (fileSelect.selectedFids.length ? '仅保存（' + fileSelect.selectedFids.length + ' 项）' : '仅保存配置') }}</button>
               <button type="button" class="btn btn-success btn-sm" :disabled="modalLoading || fileSelect.regexLoading || fileSelect.selectionBusy" @click="selectCurrentFolderAndRun()">
-                <i class="bi bi-play-fill"></i> {{ fileSelect.selectionBusy ? '正在保存运行…' : '确认并保存运行' }}
+                <i class="bi bi-play-fill"></i> {{ fileSelect.selectionBusy ? '保存并运行中…' : '确认并保存运行' }}
               </button>
             </template>
             <template v-else>
@@ -1286,8 +1260,23 @@
         }
       },
       computed: {
+        taskCategoryOptions() {
+          return Object.keys(QUICK_TASK_TYPE_CONFIGS);
+        },
         currentModalTask() {
           return this.fileSelect.index != null ? this.formData.tasklist[this.fileSelect.index] || null : null;
+        },
+        currentModalTaskCategory() {
+          const task = this.currentModalTask;
+          if (!task) return '';
+          return this.regexTaskHint(task);
+        },
+        modalRecommendedRule() {
+          const planRec = this.fileSelect.planPreview && this.fileSelect.planPreview.recommended_rule;
+          if (planRec && planRec.key) return planRec;
+          const dirRec = this.fileSelect.regexAdvice;
+          if (dirRec && dirRec.key) return dirRec;
+          return null;
         },
         effectiveDetectedLanguages() {
           const set = new Set([
@@ -1551,6 +1540,29 @@
             return Promise.all([chain, this.loadTransferPlanPreview()]);
           }
           return chain;
+        },
+        onShareCategoryChange(category) {
+          const task = this.currentModalTask;
+          const cfg = QUICK_TASK_TYPE_CONFIGS[category];
+          if (!task || !cfg) return Promise.resolve();
+          const name = String(task.taskname || '').trim() || 'TASKNAME';
+          const newSavepath = cfg.createNameFolder ? `/NAS/${cfg.folder}/${name}` : `/NAS/${cfg.folder}`;
+          const newSyncPath = cfg.createNameFolder ? `/${cfg.folder}/${name}` : `/${cfg.folder}`;
+          this.$set(task, 'savepath', newSavepath);
+          if (task.addition && task.addition.alist_sync) {
+            this.$set(task.addition.alist_sync, 'save_path', newSyncPath);
+          }
+          this.$set(task, 'organize_seasons', Boolean(cfg.organize_seasons));
+          this.$set(task, 'recursive_rename', Boolean(cfg.recursive_rename));
+          if (!task.pattern || ['$TV_AUTO', '$VARIETY_AUTO', '$MOVIE_AUTO', '$TV_REGEX'].includes(task.pattern)) {
+            this.$set(task, 'pattern', cfg.pattern);
+            this.$set(task, 'replace', cfg.replace);
+          }
+          const parentDir = this.getParentDirectory(newSavepath);
+          if (!this.taskDirs.includes(parentDir)) {
+            this.taskDirs.push(parentDir);
+          }
+          return this.onShareFilterChange();
         },
         onSharePresetChange(key) {
           const task = this.currentModalTask;

@@ -12,17 +12,18 @@ SUBTITLE_EXT_RE = re.compile(r"(?i)\.(?:srt|ass|ssa|sub|idx|vtt|sup)$")
 CHINESE_NUM_CHARS = r"0-9零〇一二两三四五六七八九十百千"
 
 # Strip subtitle language annotations before inspecting audio language tags,
-# so e.g. "日剧.S01E01.中文字幕.mkv" or "中英双语字幕" is not misclassified as Mandarin/English audio.
+# so e.g. "日剧.S01E01.中文字幕.mkv", "中英双语字幕版", or "简体中文" is not misclassified as Mandarin/English audio.
 SUBTITLE_TAG_RE = re.compile(
     r"(?i)(?:简繁|简体|繁体|中英|中日|中韩|粤中|中文|国语|粤语|日语|日文|英语|英文|韩语|韩文|双语|多语|中|英|日|韩)?"
     r"(?:双语|双字|内嵌|内封|外挂|特效|硬|软|官方|繁中|简中)?(?:字幕|中字|双字)"
+    r"|(?:简体|繁体|简繁)中文"
 )
 
 LANG_PRESETS = [
     {
         "key": "mandarin",
         "label": "仅国语 / 普通话",
-        "tokens": ["国语", "国配", "中配", "普通话", "国音", "中文配音", "汉语", "mandarin", "cmn"],
+        "tokens": ["国语", "国配", "中配", "普通话", "国音", "中文配音", "中文版", "中文", "中音", "汉语", "mandarin", "cmn"],
     },
     {
         "key": "cantonese",
@@ -37,12 +38,12 @@ LANG_PRESETS = [
     {
         "key": "english",
         "label": "仅英语",
-        "tokens": ["英语", "英配", "英音", "英文配音", "english", "eng"],
+        "tokens": ["英语", "英配", "英音", "英文配音", "英文版", "english", "eng"],
     },
     {
         "key": "korean",
         "label": "仅韩语",
-        "tokens": ["韩语", "韩配", "韩音", "korean", "kor"],
+        "tokens": ["韩语", "韩配", "韩音", "韩版", "korean", "kor"],
     },
 ]
 
@@ -50,7 +51,7 @@ LANG_KEY_SET = {item["key"] for item in LANG_PRESETS}
 
 _COMPOUND_LANG_PATTERNS = [
     (re.compile(r"(?i)国粤|粤国"), {"mandarin", "cantonese"}),
-    (re.compile(r"(?i)国英|英中|国语英语|普通话英语"), {"mandarin", "english"}),
+    (re.compile(r"(?i)国英|英中|国语英语|普通话英语|中英配音|中英双音"), {"mandarin", "english"}),
     (re.compile(r"(?i)国日|日国|中日双音|中日配音|国语日语"), {"mandarin", "japanese"}),
     (re.compile(r"(?i)国韩|韩国双音|国语韩语"), {"mandarin", "korean"}),
     (re.compile(r"(?i)粤英|英粤"), {"cantonese", "english"}),
@@ -83,11 +84,18 @@ _SEASON_RES = [
     re.compile(r"(?i)(?<![0-9])(\d{1,2})(?:st|nd|rd|th)[\s._-]*season(?![a-z])"),
 ]
 
+_SEASON_RANGE_RE = re.compile(r"\d+\s*[-~～至到]\s*\d+")
+_FOLDER_TRAILING_SEASON_RE = re.compile(
+    r"(?i)(?<![0-9a-z\-~～/])0*([1-9]|[12]\d|30)(?![0-9a-z.\-~～集话期年月日])"
+    r"(?:\s*[\(（\[]?(?:国语|粤语|英语|日语|韩语|中文|双语|高清|完结|全集|合集|版)+[\)）\]]?)*$"
+)
+
 _EPISODE_RES = [
     re.compile(r"(?i)(?<![a-z0-9])s\d{1,2}[\s._-]*e(?:p)?[\s._-]*0*(\d{1,4})(?!\d)"),
     re.compile(r"(?i)(?<![a-z0-9])e(?:p(?:isode)?)?[\s._-]*0*(\d{1,4})(?!\d)"),
     re.compile(rf"第\s*([{CHINESE_NUM_CHARS}]{{1,10}})\s*(?:集|话|章|期)"),
     re.compile(r"(?i)^(?:.*?[\s._\-\[(\【])?0*(\d{1,3})(?!\d|[pi])(?:[\s._\-\])\】].*)?\.[a-z0-9]{2,5}$"),
+    re.compile(r"(?i)^.*[\u4e00-\u9fff]0*(\d{1,3})(?!\d|[pi]|k|季|部|年|月|日|期)\.[a-z0-9]{2,5}$"),
 ]
 
 
@@ -222,6 +230,26 @@ def extract_season_from_text(text):
     return None
 
 
+def _extract_season_from_folder(seg, taskname=""):
+    """Extract season from a folder name, supporting explicit season tags and trailing numbers like 小猪佩奇8."""
+    s = extract_season_from_text(seg)
+    if s is not None:
+        return s
+    cleaned = str(seg or "").strip()
+    if not cleaned:
+        return None
+    if taskname and cleaned.lower() == str(taskname).strip().lower():
+        return None
+    if _SEASON_RANGE_RE.search(cleaned):
+        return None
+    m = _FOLDER_TRAILING_SEASON_RE.search(cleaned)
+    if m:
+        num = _chinese_number(m.group(1))
+        if num is not None and 1 <= num <= 30:
+            return num
+    return None
+
+
 def extract_season_from_path(subdir_path="", filename="", taskname=""):
     """Extract season number with priority: filename -> deepest subdir -> taskname."""
     if filename:
@@ -231,7 +259,7 @@ def extract_season_from_path(subdir_path="", filename="", taskname=""):
     if subdir_path:
         segments = [seg for seg in str(subdir_path).replace("\\", "/").split("/") if seg.strip()]
         for seg in reversed(segments):
-            s = extract_season_from_text(seg)
+            s = _extract_season_from_folder(seg, taskname=taskname)
             if s is not None:
                 return s
     if taskname:

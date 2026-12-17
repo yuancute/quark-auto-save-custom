@@ -218,6 +218,64 @@ class TransferPreviewTests(unittest.TestCase):
         self.assertEqual(plan["summary"]["transfer_count"], 1)
         self.assertEqual(plan["items"][0]["file_name"], "S01E02.mkv")
 
+    def test_peppa_pig_mixed_season_folders_and_cjk_attached_episodes(self):
+        tree = {
+            "": [
+                {"fid": "s6", "file_name": "小猪佩奇6", "dir": True},
+                {"fid": "en", "file_name": "小猪佩奇 英语版 1-7季（中英双语字幕版）", "dir": True},
+                {"fid": "s8", "file_name": "小猪佩奇8", "dir": True},
+            ],
+            "s6": [
+                {"fid": "f6_7", "file_name": "小猪佩奇第六季.Peppa.Pig.Season.6.E07.4K.WEB-DL.H265.AAC-OurTV.mp4", "dir": False},
+            ],
+            "en": [
+                {"fid": "f_en", "file_name": "Peppa.Pig.S01E01.mp4", "dir": False},
+            ],
+            "s8": [
+                {"fid": "f8_12", "file_name": "小猪佩奇第八季中文12.mp4", "dir": False},
+                {"fid": "f8_17", "file_name": "小猪佩奇第八季中文17.mp4", "dir": False},
+                {"fid": "f8_01", "file_name": "01.mp4", "dir": False},
+            ],
+        }
+        task = {
+            "taskname": "小猪佩奇",
+            "savepath": "/NAS/儿童/小猪佩奇",
+            "pattern": "$TV_AUTO",
+            "replace": "",
+            "lang_prefer": "mandarin",
+            "exclude_extras": True,
+            "organize_seasons": True,
+            "recursive_rename": True,
+            "addition": {
+                "alist_sync": {"enable": True, "save_path": "/儿童/小猪佩奇", "full_path_mode": False}
+            },
+        }
+        plan = simulate_transfer_plan(lambda fid: tree.get(fid, []), task, MagicRename, nas_mount_path="/本地视频")
+        transferred = [it for it in plan["items"] if it["status"] == "transfer"]
+        self.assertEqual(
+            [it["quark_path"] for it in transferred],
+            [
+                "/NAS/儿童/小猪佩奇/Season 06/小猪佩奇.S06E07.mp4",
+                "/NAS/儿童/小猪佩奇/Season 08/小猪佩奇.S08E12.mp4",
+                "/NAS/儿童/小猪佩奇/Season 08/小猪佩奇.S08E17.mp4",
+                "/NAS/儿童/小猪佩奇/Season 08/小猪佩奇.S08E01.mp4",
+            ],
+        )
+        self.assertEqual(
+            [it["nas_path"] for it in transferred],
+            [
+                "/本地视频/儿童/小猪佩奇/Season 06/小猪佩奇.S06E07.mp4",
+                "/本地视频/儿童/小猪佩奇/Season 08/小猪佩奇.S08E12.mp4",
+                "/本地视频/儿童/小猪佩奇/Season 08/小猪佩奇.S08E17.mp4",
+                "/本地视频/儿童/小猪佩奇/Season 08/小猪佩奇.S08E01.mp4",
+            ],
+        )
+        skipped_dirs = [it for it in plan["items"] if it["type"] == "dir" and it["status"] == "skipped"]
+        self.assertEqual(len(skipped_dirs), 1)
+        self.assertEqual(skipped_dirs[0]["file_name"], "小猪佩奇 英语版 1-7季（中英双语字幕版）")
+        self.assertEqual(plan["detected_languages"], ["mandarin", "english"])
+        self.assertFalse(plan["summary"]["has_conflicts"])
+
 
 if __name__ == "__main__":
     unittest.main()

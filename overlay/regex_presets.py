@@ -32,7 +32,11 @@ _EXPLICIT_TV_RE = re.compile(
 )
 _BARE_EPISODE_RE = re.compile(
     r"(?i)(?:^|[\s._\-\[(【])(?<![\s._-][257]\.)(?!(?:264|265)\b)(?P<number>0*\d{1,3})"
-    r"(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
+    r"(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
+)
+_CJK_EPISODE_RE = re.compile(
+    r"(?i)(?<=[\u4e00-\u9fff])(?!(?:264|265)\b)(?P<number>0*\d{1,3})"
+    r"(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{2}(?!\d)))|(?=\.[a-z0-9]{2,5}$))"
 )
 _CODEC_PREFIX_RE = re.compile(
     r"(?i)(?:[hx]\.?26[45]|DDP?\d|AAC|AC3|DTS|TrueHD|Atmos|\d{3,4}p|BluRay|WEB[ ._-]*DL|HDR\d*)"
@@ -49,13 +53,14 @@ PRESETS = [
     _preset(
         "$TV_AUTO",
         "剧集智能重命名（通用）",
-        "剧集 / 动漫",
-        "通吃 S01E02 / Season 2 Ep 3 / 第12集 / EP05 / 01.mp4 → 剧名.S01E02.mkv",
+        "剧集 / 动漫 / 儿童",
+        "通吃 S01E02 / Season 2 Ep 3 / 第12集 / 中文12 / 01.mp4 → 剧名.S01E02.mkv",
         rf"(?i)^.*?(?:S\d{{1,2}}[. _-]*E(?:P)?[. _-]*\d{{1,4}}(?!\d)"
         rf"|Season[. _-]*\d{{1,2}}(?!\d).*?E(?:P(?:ISODE)?)?[. _-]*\d{{1,4}}(?!\d)"
         rf"|第\s*{NUMBER}\s*(?:集|话|章)"
         rf"|(?<![a-z0-9])E(?:P(?:ISODE)?)?[. _-]*\d{{1,4}}(?!\d)"
-        rf"|(?:^|[\s._\-\[(【])(?<![\s._-][257]\.)(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
+        rf"|(?:^|[\s._\-\[(【])(?<![\s._-][257]\.)(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
+        rf"|(?<=[\u4e00-\u9fff])(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{{2}}(?!\d)))|(?=\.(?:{VIDEO_EXT})$))"
         rf").*\.(?P<ext>{VIDEO_EXT})$",
         "{TASKNAME}.{SEASON}{EPISODE}.{EXT}",
         100,
@@ -234,6 +239,16 @@ def _extract_bare_episode(filename):
         num = chinese_number(match.group("number"))
         if num is not None and 0 <= num <= 999:
             return num
+    cjk_candidates = []
+    for match in _CJK_EPISODE_RE.finditer(masked):
+        prefix = filename[:match.start("number")]
+        if _CODEC_PREFIX_RE.search(prefix):
+            continue
+        num = chinese_number(match.group("number"))
+        if num is not None and 0 <= num <= 999:
+            cjk_candidates.append(num)
+    if cjk_candidates:
+        return cjk_candidates[-1]
     return None
 
 

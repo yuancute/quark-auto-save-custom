@@ -326,6 +326,49 @@ test('confirming from reviewed plan preview preserves exact previewed rule witho
   assert.deepEqual(runCalls, [0]);
 });
 
+test('onShareCategoryChange maps category directly to Quark & NAS folders and refreshes plan preview', async () => {
+  const { app, calls } = fixture();
+  app.formData.tasklist = [
+    {
+      taskname: '小猪佩奇', pattern: '$TV_AUTO', replace: '', shareurl: 'https://pan.quark.cn/s/peppa',
+      savepath: '/NAS/电视剧/小猪佩奇', lang_prefer: 'mandarin', exclude_extras: true, organize_seasons: true, recursive_rename: true,
+      addition: { alist_sync: { enable: true, save_path: '/电视剧/小猪佩奇' } },
+    },
+  ];
+  Object.assign(app.fileSelect, {
+    index: 0, isOpen: true, selectShare: true, selectDir: true, previewRegex: false,
+    activeView: 'plan', shareurl: 'https://pan.quark.cn/s/peppa',
+    fileList: [{ fid: 'f1', file_name: 'E01.mp4', dir: false }],
+    sourceFileList: [{ fid: 'f1', file_name: 'E01.mp4', dir: false }],
+  });
+
+  assert.equal(app.currentModalTaskCategory, '电视剧');
+  const pending = app.onShareCategoryChange('儿童');
+  assert.equal(app.formData.tasklist[0].savepath, '/NAS/儿童/小猪佩奇');
+  assert.equal(app.formData.tasklist[0].addition.alist_sync.save_path, '/儿童/小猪佩奇');
+  assert.equal(app.currentModalTaskCategory, '儿童');
+  assert.equal(calls[0].url, '/regex_recommend');
+  assert.equal(calls[1].url, '/preview_transfer_plan');
+  assert.equal(calls[1].data.task.savepath, '/NAS/儿童/小猪佩奇');
+  reply(calls[0], { key: '$TV_AUTO', label: '剧集智能重命名', preview: [] });
+  reply(calls[1], { items: [], detected_languages: [], summary: { transfer_count: 0, skipped_count: 0, dir_skipped_count: 0, conflict_count: 0, has_conflicts: false, quark_dirs: [], nas_dirs: [] } });
+  await flush();
+  reply(calls[2], { preview: [], dir_preview: [], collision: false });
+  await pending;
+
+  // Switching to 电影 updates path without taskname subfolder and turns off organize_seasons
+  const pendingMovie = app.onShareCategoryChange('电影');
+  assert.equal(app.formData.tasklist[0].savepath, '/NAS/电影');
+  assert.equal(app.formData.tasklist[0].addition.alist_sync.save_path, '/电影');
+  assert.equal(app.formData.tasklist[0].pattern, '$MOVIE_AUTO');
+  assert.equal(app.formData.tasklist[0].organize_seasons, false);
+  reply(calls[3], { key: '$MOVIE_AUTO', label: '电影与字幕', preview: [] });
+  reply(calls[4], { items: [], detected_languages: [], summary: { transfer_count: 0, skipped_count: 0, dir_skipped_count: 0, conflict_count: 0, has_conflicts: false, quark_dirs: [], nas_dirs: [] } });
+  await flush();
+  reply(calls[5], { preview: [], dir_preview: [], collision: false });
+  await pendingMovie;
+});
+
 (async () => {
   for (const t of tests) {
     await t.fn();
