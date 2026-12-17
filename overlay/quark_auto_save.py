@@ -22,6 +22,14 @@ import urllib.parse
 from datetime import datetime
 from natsort import natsorted
 from regex_presets import PRESET_RULES, EXTRA_VARIABLE_KEYS, format_regex_variables
+from media_filters import (
+    extract_season_from_path,
+    filter_task_files,
+    has_smart_rules,
+    send_nas_hub_webhook,
+    should_enter_subdir,
+    validate_task_filters,
+)
 
 # 兼容青龙
 try:
@@ -245,10 +253,15 @@ class MagicRename:
         self.magic_variable = copy.deepcopy(type(self).magic_variable)
         self.magic_variable.update(magic_variable or {})
         self.dir_filename_dict = {}
+        self._subdir_path = ""
 
     def set_taskname(self, taskname):
         """设置任务名称"""
         self.magic_variable["{TASKNAME}"] = taskname
+
+    def set_subdir(self, subdir_path=""):
+        """设置当前子目录路径（用于继承季号）"""
+        self._subdir_path = subdir_path or ""
 
     def magic_regex_conv(self, pattern, replace):
         """魔法正则匹配"""
@@ -265,7 +278,12 @@ class MagicRename:
             return file_name
         if any(key in replace for key in EXTRA_VARIABLE_KEYS):
             match = re.search(pattern, file_name) if pattern else None
-            values = format_regex_variables(file_name, self.magic_variable["{TASKNAME}"], match)
+            values = format_regex_variables(
+                file_name,
+                self.magic_variable["{TASKNAME}"],
+                match,
+                subdir_path=getattr(self, "_subdir_path", ""),
+            )
             for required in ("{EPISODE}", "{EPISODE_NUM}", "{DATE8}"):
                 if required in replace and not values[required]:
                     return file_name
@@ -879,9 +897,89 @@ class Quark:
             print(f"❌ 转存测试失败: {str(e)}")
             traceback.print_exc()
 
+    def _get_savepath_fid(self, savepath, create_if_missing=False):
+        savepath = re.sub(r"/{2,}", "/", f"/{savepath}")
+        if savepath in self.savepath_fid:
+            return self.savepath_fid[savepath]
+        get_fids = self.get_fids([savepath])
+        if get_fids:
+            self.savepath_fid[savepath] = get_fids[0]["fid"]
+            return self.savepath_fid[savepath]
+        if create_if_missing:
+            mkdir_return = self.mkdir(savepath)
+            if mkdir_return.get("code") == 0 and mkdir_return.get("data", {}).get("fid"):
+                self.savepath_fid[savepath] = mkdir_return["data"]["fid"]
+                print(f"创建文件夹：{savepath}")
+                return self.savepath_fid[savepath]
+            print(f"创建文件夹：{savepath} 失败, {mkdir_return.get('message')}")
+        return None
+
+    def _collect_saved_files(self, tree, node_id=None):
+        if node_id is None:
+            node_id = tree.root
+        if node_id is None:
+            return []
+        collected = []
+        for child in tree.children(node_id):
+            data = child.data or {}
+            if data.get("is_dir"):
+                collected.extend(self._collect_saved_files(tree, child.identifier))
+            elif data.get("path"):
+                collected.append(data["path"])
+        return collected
+
+    def _save_batch_to_dir(
+        self, task, need_save_list, target_savepath, to_pdir_fid, pwd_id, stoken, tree, parent_id
+    ):
+        fid_list = [item["fid"] for item in need_save_list]
+        fid_token_list = [item["share_fid_token"] for item in need_save_list]
+        if not fid_list:
+            return
+        err_msg = None
+        save_as_top_fids = []
+        while fid_list:
+            # 分次转存，100个/次，因query_task返回save_as_top_fids最多100
+            save_file_return = self.save_file(
+                fid_list[:100], fid_token_list[:100], to_pdir_fid, pwd_id, stoken
+            )
+            fid_list = fid_list[100:]
+            fid_token_list = fid_token_list[100:]
+            if save_file_return["code"] == 0:
+                # 转存成功，查询转存结果
+                task_id = save_file_return["data"]["task_id"]
+                query_task_return = self.query_task(task_id)
+                if query_task_return["code"] == 0:
+                    save_as_top_fids.extend(
+                        query_task_return["data"]["save_as"]["save_as_top_fids"]
+                    )
+                else:
+                    err_msg = query_task_return["message"]
+            else:
+                err_msg = save_file_return["message"]
+            if err_msg:
+                add_notify(f"❌《{task['taskname']}》转存失败：{err_msg}\n")
+        # 建立目录树
+        if len(need_save_list) == len(save_as_top_fids):
+            for index, item in enumerate(need_save_list):
+                icon = self._get_file_icon(item)
+                tree.create_node(
+                    f"{icon}{item['file_name_re']}",
+                    item["fid"],
+                    parent=parent_id,
+                    data={
+                        "file_name": item["file_name"],
+                        "file_name_re": item["file_name_re"],
+                        "fid": f"{save_as_top_fids[index]}",
+                        "path": f"{target_savepath}/{item['file_name_re']}",
+                        "is_dir": item["dir"],
+                        "obj_category": item.get("obj_category", ""),
+                    },
+                )
+
     def do_save_task(self, task):
         try:
             get_selected_fids(task)
+            validate_task_filters(task)
         except ValueError as error:
             print(f"《{task['taskname']}》：文件选择无效，跳过任务：{error}")
             return
@@ -904,6 +1002,14 @@ class Quark:
             message = get_stoken.get("message")
             add_notify(f"❌《{task['taskname']}》：{message}\n")
             task["shareurl_ban"] = message
+            send_nas_hub_webhook(
+                "media.share_invalid",
+                f"分享链接失效：{task['taskname']}",
+                str(message or "分享链接已失效"),
+                level="warning",
+                extra={"taskname": task["taskname"], "shareurl": task.get("shareurl", "")},
+                config_data=CONFIG_DATA,
+            )
             return
         # print("stoken: ", stoken)
 
@@ -912,18 +1018,36 @@ class Quark:
             self.do_rename(updated_tree)
             print()
             add_notify(f"✅《{task['taskname']}》添加追更：\n{updated_tree}")
+            saved_files = self._collect_saved_files(updated_tree)
+            send_nas_hub_webhook(
+                "media.saved",
+                f"《{task['taskname']}》新增追更 {len(saved_files)} 个文件",
+                "\n".join(saved_files) if saved_files else str(updated_tree),
+                level="info",
+                extra={
+                    "taskname": task["taskname"],
+                    "savepath": task.get("savepath", ""),
+                    "count": len(saved_files),
+                    "files": saved_files,
+                },
+                config_data=CONFIG_DATA,
+            )
             return updated_tree
         else:
             print(f"任务结束：没有新的转存任务")
             return False
 
-    def dir_check_and_save(self, task, pwd_id, stoken, pdir_fid="", subdir_path=""):
+    def dir_check_and_save(self, task, pwd_id, stoken, pdir_fid="", subdir_path="", _depth=0):
         tree = Tree()
+        if _depth > 5:
+            print(f"⚠️ 子目录递归超过最大深度(5)，跳过：{subdir_path}")
+            return tree
         selected_fids = get_selected_fids(task)
         # 获取分享文件列表
         share_file_list = self.get_detail(pwd_id, stoken, pdir_fid)["data"]["list"]
         # print("share_file_list: ", share_file_list)
 
+        unwrapped_dir = ""
         if not share_file_list:
             if selected_fids:
                 print("已勾选的文件未在当前目录中找到，请重新选择；本次不转存其他文件")
@@ -937,6 +1061,7 @@ class Quark:
             and subdir_path == ""
         ):  # 仅有一个文件夹
             print("🧠 该分享是一个文件夹，读取文件夹内列表")
+            unwrapped_dir = share_file_list[0].get("file_name", "")
             share_file_list = self.get_detail(
                 pwd_id, stoken, share_file_list[0]["fid"]
             )["data"]["list"]
@@ -952,17 +1077,27 @@ class Quark:
             print("当前没有符合勾选范围与起始文件限制的文件")
             return tree
 
+        smart_mode = has_smart_rules(task)
+        organize_seasons = bool(task.get("organize_seasons"))
+        context_subdir = subdir_path or (f"/{unwrapped_dir}" if unwrapped_dir else "")
+        if smart_mode:
+            candidate_files = filter_task_files(
+                candidate_files, task, subdir_path=context_subdir
+            )
+
         # 获取目标目录文件列表
         savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}{subdir_path}")
-        if not self.savepath_fid.get(savepath):
-            if get_fids := self.get_fids([savepath]):
-                self.savepath_fid[savepath] = get_fids[0]["fid"]
-            else:
+        to_pdir_fid = None
+        dir_file_list = []
+        dir_filename_list = []
+        if not organize_seasons:
+            to_pdir_fid = self._get_savepath_fid(savepath, create_if_missing=False)
+            if not to_pdir_fid and not (smart_mode and subdir_path):
                 print(f"❌ 目录 {savepath} fid获取失败，跳过转存")
                 return tree
-        to_pdir_fid = self.savepath_fid[savepath]
-        dir_file_list = self.ls_dir(to_pdir_fid)["data"]["list"]
-        dir_filename_list = [dir_file["file_name"] for dir_file in dir_file_list]
+            if to_pdir_fid:
+                dir_file_list = self.ls_dir(to_pdir_fid)["data"]["list"]
+                dir_filename_list = [dir_file["file_name"] for dir_file in dir_file_list]
         # print("dir_file_list: ", dir_file_list)
 
         tree.create_node(
@@ -976,141 +1111,178 @@ class Quark:
         # 文件命名类
         mr = MagicRename(CONFIG_DATA.get("magic_regex", {}))
         mr.set_taskname(task["taskname"])
+        mr.set_subdir(context_subdir)
 
         # 魔法正则转换
         pattern, replace = mr.magic_regex_conv(
             task.get("pattern", ""), task.get("replace", "")
         )
-        # 需保存的文件清单
-        need_save_list = []
+        should_rename_files = (not subdir_path) or bool(task.get("recursive_rename")) or smart_mode
+
+        # 缓存各目标目录的已有文件（用于 organize_seasons 多季归档）
+        target_dir_cache = {}
+        if not organize_seasons:
+            target_dir_cache[savepath] = (to_pdir_fid, dir_file_list, dir_filename_list)
+
+        def get_target_dir_state(target_path):
+            if target_path not in target_dir_cache:
+                fid = self._get_savepath_fid(target_path, create_if_missing=False)
+                if fid:
+                    files_in_dir = self.ls_dir(fid)["data"]["list"]
+                    names_in_dir = [f["file_name"] for f in files_in_dir]
+                else:
+                    files_in_dir = []
+                    names_in_dir = []
+                target_dir_cache[target_path] = (fid, files_in_dir, names_in_dir)
+            return target_dir_cache[target_path]
+
+        # 需保存的文件清单（按目标目录分组，保持顺序）
+        need_save_by_target = {}
+
+        def queue_save(target_path, item):
+            need_save_by_target.setdefault(target_path, []).append(item)
+
         # 添加符合的
         for share_file in candidate_files:
-            search_pattern = (
-                task["update_subdir"]
-                if share_file["dir"] and task.get("update_subdir")
-                else pattern
-            )
-            # 正则文件名匹配
-            if re.search(search_pattern, share_file["file_name"]):
-                # 判断原文件名是否存在，处理忽略扩展名
-                if not mr.is_exists(
-                    share_file["file_name"],
-                    dir_filename_list,
-                    (task.get("ignore_extension") and not share_file["dir"]),
-                ):
-                    # 文件夹、子目录文件不进行重命名
-                    if share_file["dir"] or subdir_path:
-                        share_file["file_name_re"] = share_file["file_name"]
-                        need_save_list.append(share_file)
-                    else:
-                        # 替换后的文件名
-                        file_name_re = mr.sub(pattern, replace, share_file["file_name"])
-                        # 判断替换后的文件名是否存在
-                        if not mr.is_exists(
-                            file_name_re,
-                            dir_filename_list,
-                            task.get("ignore_extension"),
-                        ):
-                            share_file["file_name_re"] = file_name_re
-                            need_save_list.append(share_file)
-                elif share_file["dir"]:
-                    # 存在并是一个目录，历遍子目录
-                    if task.get("update_subdir", False) and re.search(
-                        task["update_subdir"], share_file["file_name"]
-                    ):
-                        if task.get("update_subdir_resave_mode", False):
-                            # 重存模式：删除该目录下所有文件，重新转存
-                            print(f"重存子目录：{savepath}/{share_file['file_name']}")
-                            # 删除子目录、回收站中彻底删除
-                            subdir = next(
-                                (
-                                    f
-                                    for f in dir_file_list
-                                    if f["file_name"] == share_file["file_name"]
-                                ),
-                                None,
-                            )
-                            delete_return = self.delete([subdir["fid"]])
-                            self.query_task(delete_return["data"]["task_id"])
-                            recycle_list = self.recycle_list()
-                            record_id_list = [
-                                item["record_id"]
-                                for item in recycle_list
-                                if item["fid"] == subdir["fid"]
-                            ]
-                            self.recycle_remove(record_id_list)
-                            # 作为新文件添加到转存列表
-                            share_file["file_name_re"] = share_file["file_name"]
-                            need_save_list.append(share_file)
-                        else:
-                            # 递归模式
-                            print(f"检查子目录：{savepath}/{share_file['file_name']}")
-                            subdir_tree = self.dir_check_and_save(
-                                task,
-                                pwd_id,
-                                stoken,
-                                share_file["fid"],
-                                f"{subdir_path}/{share_file['file_name']}",
-                            )
-                            if subdir_tree.size(1) > 0:
-                                # 合并子目录树
-                                tree.create_node(
-                                    "📁" + share_file["file_name"],
-                                    share_file["fid"],
-                                    parent=pdir_fid,
-                                    data={
-                                        "is_dir": share_file["dir"],
-                                    },
-                                )
-                                tree.merge(share_file["fid"], subdir_tree, deep=False)
-        if re.search(r"\{I+\}", replace):
-            mr.set_dir_file_list(dir_file_list, replace)
-            mr.sort_file_list(need_save_list)
-
-        # 转存文件
-        fid_list = [item["fid"] for item in need_save_list]
-        fid_token_list = [item["share_fid_token"] for item in need_save_list]
-        if fid_list:
-            err_msg = None
-            save_as_top_fids = []
-            while fid_list:
-                # 分次转存，100个/次，因query_task返回save_as_top_fids最多100
-                save_file_return = self.save_file(
-                    fid_list[:100], fid_token_list[:100], to_pdir_fid, pwd_id, stoken
-                )
-                fid_list = fid_list[100:]
-                fid_token_list = fid_token_list[100:]
-                if save_file_return["code"] == 0:
-                    # 转存成功，查询转存结果
-                    task_id = save_file_return["data"]["task_id"]
-                    query_task_return = self.query_task(task_id)
-                    if query_task_return["code"] == 0:
-                        save_as_top_fids.extend(
-                            query_task_return["data"]["save_as"]["save_as_top_fids"]
-                        )
-                    else:
-                        err_msg = query_task_return["message"]
-                else:
-                    err_msg = save_file_return["message"]
-                if err_msg:
-                    add_notify(f"❌《{task['taskname']}》转存失败：{err_msg}\n")
-            # 建立目录树
-            if len(need_save_list) == len(save_as_top_fids):
-                for index, item in enumerate(need_save_list):
-                    icon = self._get_file_icon(item)
-                    tree.create_node(
-                        f"{icon}{item['file_name_re']}",
-                        item["fid"],
-                        parent=pdir_fid,
-                        data={
-                            "file_name": item["file_name"],
-                            "file_name_re": item["file_name_re"],
-                            "fid": f"{save_as_top_fids[index]}",
-                            "path": f"{savepath}/{item['file_name_re']}",
-                            "is_dir": item["dir"],
-                            "obj_category": item.get("obj_category", ""),
-                        },
+            if share_file["dir"]:
+                # 智能筛选 / 多季归档 / 子目录递归重命名模式下，优先按规则递归子目录，避免盲目整包转存
+                if smart_mode and not task.get("update_subdir_resave_mode", False):
+                    if not should_enter_subdir(share_file["file_name"], task, context_subdir):
+                        print(f"跳过子目录（已按智能规则排除）：{share_file['file_name']}")
+                        continue
+                    print(f"检查子目录：{savepath}/{share_file['file_name']}")
+                    subdir_tree = self.dir_check_and_save(
+                        task,
+                        pwd_id,
+                        stoken,
+                        share_file["fid"],
+                        f"{subdir_path}/{share_file['file_name']}",
+                        _depth=_depth + 1,
                     )
+                    if subdir_tree.size(1) > 0:
+                        tree.create_node(
+                            "📁" + share_file["file_name"],
+                            share_file["fid"],
+                            parent=pdir_fid,
+                            data={"is_dir": True},
+                        )
+                        tree.merge(share_file["fid"], subdir_tree, deep=False)
+                    continue
+
+                search_pattern = (
+                    task["update_subdir"] if task.get("update_subdir") else pattern
+                )
+                if re.search(search_pattern, share_file["file_name"]):
+                    if not mr.is_exists(share_file["file_name"], dir_filename_list, False):
+                        share_file["file_name_re"] = share_file["file_name"]
+                        queue_save(savepath, share_file)
+                    else:
+                        # 存在并是一个目录，历遍子目录
+                        if task.get("update_subdir", False) and re.search(
+                            task["update_subdir"], share_file["file_name"]
+                        ):
+                            if task.get("update_subdir_resave_mode", False):
+                                # 重存模式：删除该目录下所有文件，重新转存
+                                print(f"重存子目录：{savepath}/{share_file['file_name']}")
+                                subdir = next(
+                                    (
+                                        f
+                                        for f in dir_file_list
+                                        if f["file_name"] == share_file["file_name"]
+                                    ),
+                                    None,
+                                )
+                                delete_return = self.delete([subdir["fid"]])
+                                self.query_task(delete_return["data"]["task_id"])
+                                recycle_list = self.recycle_list()
+                                record_id_list = [
+                                    item["record_id"]
+                                    for item in recycle_list
+                                    if item["fid"] == subdir["fid"]
+                                ]
+                                self.recycle_remove(record_id_list)
+                                share_file["file_name_re"] = share_file["file_name"]
+                                queue_save(savepath, share_file)
+                            else:
+                                # 递归模式
+                                print(f"检查子目录：{savepath}/{share_file['file_name']}")
+                                subdir_tree = self.dir_check_and_save(
+                                    task,
+                                    pwd_id,
+                                    stoken,
+                                    share_file["fid"],
+                                    f"{subdir_path}/{share_file['file_name']}",
+                                    _depth=_depth + 1,
+                                )
+                                if subdir_tree.size(1) > 0:
+                                    tree.create_node(
+                                        "📁" + share_file["file_name"],
+                                        share_file["fid"],
+                                        parent=pdir_fid,
+                                        data={
+                                            "is_dir": share_file["dir"],
+                                        },
+                                    )
+                                    tree.merge(share_file["fid"], subdir_tree, deep=False)
+                continue
+
+            # 普通文件处理
+            if not re.search(pattern, share_file["file_name"]):
+                continue
+
+            if organize_seasons:
+                season_num = extract_season_from_path(
+                    subdir_path=context_subdir,
+                    filename=share_file["file_name"],
+                    taskname=task.get("taskname", ""),
+                )
+                season_dir = f"Season {(season_num if season_num is not None else 1):02d}"
+                target_path = re.sub(r"/{2,}", "/", f"/{task['savepath']}/{season_dir}")
+            else:
+                target_path = savepath
+
+            _, _, target_names = get_target_dir_state(target_path)
+
+            # 判断原文件名是否存在，处理忽略扩展名
+            if mr.is_exists(
+                share_file["file_name"],
+                target_names,
+                task.get("ignore_extension"),
+            ):
+                continue
+
+            if not should_rename_files:
+                share_file["file_name_re"] = share_file["file_name"]
+                queue_save(target_path, share_file)
+            else:
+                file_name_re = mr.sub(pattern, replace, share_file["file_name"])
+                if not mr.is_exists(
+                    file_name_re,
+                    target_names,
+                    task.get("ignore_extension"),
+                ):
+                    share_file["file_name_re"] = file_name_re
+                    queue_save(target_path, share_file)
+
+        # 按目标目录依次执行编号与转存
+        for target_path, need_save_list in need_save_by_target.items():
+            if not need_save_list:
+                continue
+            target_fid, target_files, _ = get_target_dir_state(target_path)
+            if re.search(r"\{I+\}", replace):
+                mr.set_dir_file_list(target_files, replace)
+                mr.sort_file_list(need_save_list)
+            if not target_fid:
+                target_fid = self._get_savepath_fid(
+                    target_path,
+                    create_if_missing=bool(organize_seasons or (smart_mode and subdir_path)),
+                )
+                if not target_fid:
+                    print(f"❌ 目录 {target_path} fid获取失败，跳过转存")
+                    continue
+            self._save_batch_to_dir(
+                task, need_save_list, target_path, target_fid, pwd_id, stoken, tree, pdir_fid
+            )
         return tree
 
     def do_rename(self, tree, node_id=None):
@@ -1119,8 +1291,7 @@ class Quark:
         for child in tree.children(node_id):
             file = child.data
             if file.get("is_dir"):
-                # self.do_rename(tree, child.identifier)
-                pass
+                self.do_rename(tree, child.identifier)
             elif file.get("file_name_re") and file["file_name_re"] != file["file_name"]:
                 rename_ret = self.rename(file["fid"], file["file_name_re"])
                 print(f"重命名：{file['file_name']} → {file['file_name_re']}")
@@ -1151,6 +1322,14 @@ def verify_account(account):
         account_info = account.init()
         if not account_info:
             add_notify(f"👤 第{account.index}个账号登录失败，cookie无效❌")
+            send_nas_hub_webhook(
+                "media.cookie_invalid",
+                f"夸克第 {account.index} 个账号 Cookie 失效",
+                f"第 {account.index} 个账号登录失败，请及时更新 Cookie",
+                level="error",
+                extra={"account_index": account.index},
+                config_data=CONFIG_DATA,
+            )
             return False
         else:
             print(f"👤 账号昵称: {account_info['nickname']}✅")

@@ -36,6 +36,12 @@ from quark_auto_save import (
     task_file_candidates,
 )
 from regex_presets import preset_catalog, recommend_rule, preview_rule
+from media_filters import (
+    filter_task_files,
+    has_smart_rules,
+    should_enter_subdir,
+    validate_task_filters,
+)
 
 print(
     r"""
@@ -204,6 +210,12 @@ def regex_request_data():
         raise ValueError("正则变量须为对象")
     if not isinstance(data.get("hint", ""), str):
         raise ValueError("文件类型须为文本")
+    if not isinstance(data.get("subdir_path", ""), str):
+        raise ValueError("子目录路径须为文本")
+    if "task" in data and data["task"] is not None:
+        if not isinstance(data["task"], dict):
+            raise ValueError("任务筛选条件须为对象")
+        validate_task_filters(data["task"])
     return data
 
 
@@ -213,8 +225,15 @@ def recommend_regex():
         return jsonify({"success": False, "message": "未登录"}), 401
     try:
         data = regex_request_data()
-        result = recommend_rule(data.get("files", []), data.get("taskname", ""),
-                                data.get("magic_regex", {}), MagicRename, data.get("hint", ""))
+        result = recommend_rule(
+            data.get("files", []),
+            data.get("taskname", ""),
+            data.get("magic_regex", {}),
+            MagicRename,
+            data.get("hint", ""),
+            subdir_path=data.get("subdir_path", ""),
+            task=data.get("task"),
+        )
         return jsonify({"success": True, "data": result})
     except (re.error, ValueError, TypeError) as error:
         return jsonify({"success": False, "message": str(error)}), 400
@@ -237,8 +256,14 @@ def preview_regex_rule():
             if "replace" not in definition:
                 renamer.magic_regex[pattern] = {**definition, "replace": ""}
         pattern, replace = renamer.magic_regex_conv(pattern, replace)
-        result = preview_rule(data.get("files", []), data.get("taskname") or "任务名",
-                              {"pattern": pattern, "replace": replace}, MagicRename)
+        result = preview_rule(
+            data.get("files", []),
+            data.get("taskname") or "任务名",
+            {"pattern": pattern, "replace": replace},
+            MagicRename,
+            subdir_path=data.get("subdir_path", ""),
+            task=data.get("task"),
+        )
         return jsonify({"success": True, "data": result})
     except (re.error, ValueError, TypeError, IndexError) as error:
         return jsonify({"success": False, "message": str(error)}), 400
@@ -249,6 +274,7 @@ def validate_tasklist(tasklist):
         raise ValueError("任务列表须为对象数组")
     for task in tasklist:
         get_selected_fids(task)
+        validate_task_filters(task)
 
 
 # 更新数据
@@ -431,6 +457,7 @@ def get_share_detail():
         if not isinstance(task, dict):
             raise ValueError("任务须为对象")
         get_selected_fids(task)
+        validate_task_filters(task)
     except ValueError as error:
         return jsonify({"success": False, "message": str(error)}), 400
     shareurl = request.json.get("shareurl", "")
@@ -469,10 +496,17 @@ def get_share_detail():
         data["selected_missing_fids"] = sorted(selected_fids - available)
         for file in data["list"]:
             file["file_selected"] = is_file_selected(file, selected_fids)
+        subdir_path = (
+            "/" + "/".join(p.get("name", "") for p in data.get("paths", []) if p.get("name"))
+            if data.get("paths")
+            else ""
+        )
         magic_regex = request.json.get("magic_regex", {})
         mr = MagicRename(magic_regex)
         mr.set_taskname(task.get("taskname", ""))
-        account = Quark(config_data["cookie"][0])
+        mr.set_subdir(subdir_path)
+        cookies = Config.get_cookies(config_data.get("cookie")) or [""]
+        account = Quark(cookies[0])
         get_fids = account.get_fids([task.get("savepath", "")])
         if get_fids:
             dir_file_list = account.ls_dir(get_fids[0]["fid"])["data"]["list"]
@@ -484,8 +518,16 @@ def get_share_detail():
         pattern, replace = mr.magic_regex_conv(
             task.get("pattern", ""), task.get("replace", "")
         )
+        candidates = task_file_candidates(data["list"], task)
+        smart_mode = has_smart_rules(task)
+        if smart_mode:
+            candidates = filter_task_files(candidates, task, subdir_path=subdir_path)
         rename_files = []
-        for share_file in task_file_candidates(data["list"], task):
+        for share_file in candidates:
+            if share_file["dir"] and smart_mode:
+                if should_enter_subdir(share_file["file_name"], task, subdir_path):
+                    share_file["file_name_re"] = share_file["file_name"]
+                continue
             search_pattern = (
                 task["update_subdir"]
                 if share_file["dir"] and task.get("update_subdir")
@@ -583,6 +625,7 @@ def add_task():
         if not isinstance(request_data, dict):
             raise ValueError("请提供 JSON 任务对象")
         get_selected_fids(request_data)
+        validate_task_filters(request_data)
     except ValueError as error:
         return jsonify({"success": False, "code": 2, "message": str(error)}), 400
     required_fields = ["taskname", "shareurl", "savepath"]

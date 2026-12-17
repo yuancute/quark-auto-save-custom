@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.source="https://github.com/yuancute/quark-auto-sa
 LABEL org.opencontainers.image.description="Customized quark-auto-save with regex presets, file selection, PanSou isolation, and reliable OpenList/Alist local sync"
 
 # Apply custom enhancements cleanly on top of upstream quark-auto-save
+COPY overlay/media_filters.py /app/media_filters.py
 COPY overlay/quark_auto_save.py /app/quark_auto_save.py
 COPY overlay/regex_presets.py /app/regex_presets.py
 COPY overlay/app/run.py /app/app/run.py

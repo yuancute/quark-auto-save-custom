@@ -4,6 +4,12 @@ import copy
 import re
 from collections import Counter
 from datetime import datetime
+from media_filters import (
+    extract_season_from_path,
+    filter_catalog,
+    filter_task_files,
+    has_smart_rules,
+)
 
 
 VIDEO_EXT = r"mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts|mpg|mpeg|iso"
@@ -86,7 +92,11 @@ EXTRA_VARIABLE_KEYS = ("{SEASON}", "{EPISODE}", "{EPISODE_NUM}", "{DATE8}",
 
 
 def preset_catalog():
-    return {"presets": copy.deepcopy(PRESETS), "variables": copy.deepcopy(VARIABLES)}
+    return {
+        "presets": copy.deepcopy(PRESETS),
+        "variables": copy.deepcopy(VARIABLES),
+        **filter_catalog(),
+    }
 
 
 def chinese_number(value):
@@ -138,7 +148,7 @@ def _multiple_episodes(filename):
                 or len(re.findall(rf"第\s*{NUMBER}\s*(?:集|话)", filename)) > 1)
 
 
-def format_regex_variables(filename, taskname="", match=None):
+def format_regex_variables(filename, taskname="", match=None, subdir_path=""):
     groups = match.groupdict() if match else {}
     stem = filename.rsplit(".", 1)[0] if "." in filename else filename
     episode = chinese_number(groups.get("episode") or groups.get("number"))
@@ -157,13 +167,7 @@ def format_regex_variables(filename, taskname="", match=None):
         episode = None
     season = chinese_number(groups.get("season"))
     if season is None:
-        for text in (filename, taskname):
-            found = re.search(r"(?i)(?<![a-z])S(?:eason)?[ ._-]*(\d{1,2})(?!\d)", text)
-            if not found:
-                found = re.search(rf"第\s*({NUMBER})\s*季", text)
-            if found:
-                season = chinese_number(found.group(1))
-                break
+        season = extract_season_from_path(subdir_path=subdir_path, filename=filename, taskname=taskname)
     season = season if season is not None and 0 <= season <= 99 else 1
     date_match = re.search(rf"(?<!\d)({DATE}|{DATE_COMPACT})(?!\d)", filename)
     date_value = _date8(groups.get("date") or (date_match.group(1) if date_match else ""))
@@ -210,7 +214,7 @@ def _kind(filename):
     return "other"
 
 
-def preview_rule(files, taskname, definition, rename_class):
+def preview_rule(files, taskname, definition, rename_class, subdir_path="", task=None):
     names = _filenames(files)
     if not isinstance(definition, dict) or not isinstance(definition.get("pattern", ""), str) or not isinstance(definition.get("replace", ""), str):
         raise ValueError("匹配和替换表达式须为文本")
@@ -218,8 +222,16 @@ def preview_rule(files, taskname, definition, rename_class):
     compiled = re.compile(pattern)
     renamer = rename_class()
     renamer.set_taskname(taskname)
+    if subdir_path and hasattr(renamer, "set_subdir"):
+        renamer.set_subdir(subdir_path)
+    allowed_set = None
+    if isinstance(task, dict) and has_smart_rules(task):
+        allowed_set = set(filter_task_files(names, task, subdir_path=subdir_path))
     previews = []
     for name in names:
+        if allowed_set is not None and name not in allowed_set:
+            previews.append({"file_name": name, "matched": False, "file_name_re": None, "filtered": True})
+            continue
         matched = compiled.search(name)
         new_name = renamer.sub(pattern, replace, name) if matched else None
         previews.append({"file_name": name, "matched": bool(matched), "file_name_re": new_name})
@@ -237,10 +249,14 @@ def preview_rule(files, taskname, definition, rename_class):
     return {"preview": previews, "matched_count": len(outputs), "total_count": len(names), "collision": collision}
 
 
-def recommend_rule(files, taskname, configured_rules, rename_class, hint=""):
+def recommend_rule(files, taskname, configured_rules, rename_class, hint="", subdir_path="", task=None):
     names = _filenames(files)
     if not names:
         return {"key": None, "reason": "请先进入包含文件的目录，再按文件名识别规则。", "preview": []}
+    if isinstance(task, dict) and has_smart_rules(task):
+        names = filter_task_files(names, task, subdir_path=subdir_path)
+        if not names:
+            return {"key": None, "reason": "当前智能筛选条件已排除目录内全部文件，请调整语言或关键词筛选。", "preview": []}
     counts = Counter(_kind(name) for name in names)
     kind = next((item for item in ("video", "audio", "subtitle", "archive", "document") if counts[item]), "other")
     if kind == "other":
@@ -274,7 +290,7 @@ def recommend_rule(files, taskname, configured_rules, rename_class, hint=""):
             compiled = re.compile(definition["pattern"])
             if family == "custom" and compiled.search(""):
                 continue
-            result = preview_rule(targets, taskname or "任务名", definition, rename_class)
+            result = preview_rule(targets, taskname or "任务名", definition, rename_class, subdir_path=subdir_path)
             expected_names = targets
             if family in ("variety", "date"):
                 expected_names = [name for name in targets if not re.search("纯享|加更|抢先|预告", name)]
@@ -286,9 +302,9 @@ def recommend_rule(files, taskname, configured_rules, rename_class, hint=""):
                 continue
             matched_names = [n for n in targets if compiled.search(n)]
             if family in ("episode", "number", "variety"):
-                if any(not format_regex_variables(n, taskname, compiled.search(n))["{EPISODE}"] for n in matched_names):
+                if any(not format_regex_variables(n, taskname, compiled.search(n), subdir_path=subdir_path)["{EPISODE}"] for n in matched_names):
                     continue
-            if family == "date" and any(not format_regex_variables(n, taskname, compiled.search(n))["{DATE8}"] for n in matched_names):
+            if family == "date" and any(not format_regex_variables(n, taskname, compiled.search(n), subdir_path=subdir_path)["{DATE8}"] for n in matched_names):
                 continue
             if any(re.search(r"\{[A-Z_]+\}", p["file_name_re"] or "") for p in result["preview"] if p["matched"]):
                 continue

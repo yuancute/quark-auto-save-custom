@@ -1,9 +1,18 @@
 # plugins: 调用 alist 实现跨网盘转存
 # author: https://github.com/jenfonro
 
+import os
 import re
 import json
 import requests
+
+try:
+    from media_filters import send_nas_hub_webhook
+except ImportError:
+    send_nas_hub_webhook = None
+
+_TV_VIDEO_EXT = r"mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts"
+_TV_SUB_EXT = r"srt|ass|ssa|sub|idx|vtt|sup"
 
 
 class Alist_sync:
@@ -15,9 +24,9 @@ class Alist_sync:
         "save_storage_id": "",  # Alist 服务器同步的存储 ID
         "tv_mode": "",  # TV库模式，填入非0值开启
         # TV库模式说明：
-        # 1.开启后，会验证文件名是否包含S01E01的正则，格式目前仅包含mp4及mkv，
-        # 2.会对比保存目录下是否存在该名称的mp4、mkv文件，如果不存在才会进行同步
-        # 3.夸克目录及同步目录均会提取为S01E01的正则进行匹配，不受其它字符影响
+        # 1.开启后，会验证文件名是否包含S01E01的正则（支持常见视频及配套字幕格式），
+        # 2.会对比保存目录下是否存在该剧集的视频文件，如果不存在才会进行同步
+        # 3.夸克目录及同步目录均会提取S01E01进行匹配，不受其它字符影响
     }
     is_active = False
     # 缓存参数
@@ -34,12 +43,18 @@ class Alist_sync:
         if kwargs:
             for key, _ in self.default_config.items():
                 if key in kwargs:
-                    setattr(self, key, kwargs[key])
+                    val = kwargs[key]
+                    if key == "url" and isinstance(val, str):
+                        val = val.rstrip("/")
+                    setattr(self, key, val)
                 else:
                     print(f"{self.__class__.__name__} 模块缺少必要参数: {key}")
             if self.url and self.token:
                 if self.verify_server():
                     self.is_active = True
+
+    def _base_url(self):
+        return str(getattr(self, "url", "") or "").rstrip("/")
 
     def _send_request(self, method, url, **kwargs):
         headers = {"Authorization": self.token, "Content-Type": "application/json"}
@@ -49,8 +64,6 @@ class Alist_sync:
         kwargs.setdefault("timeout", 30)
         try:
             response = requests.request(method, url, headers=headers, **kwargs)
-            # print(f"{response.text}")
-            # response.raise_for_status()  # 检查请求是否成功，但返回非200也会抛出异常
             return response
         except Exception as e:
             print(f"_send_request error:\n{e}")
@@ -60,7 +73,7 @@ class Alist_sync:
             return fake_response
 
     def verify_server(self):
-        url = f"{self.url}/api/me"
+        url = f"{self._base_url()}/api/me"
         querystring = ""
         headers = {"Authorization": self.token, "Content-Type": "application/json"}
         try:
@@ -90,16 +103,98 @@ class Alist_sync:
             print(f"获取Alist信息出错: {e}")
         return False
 
+    def _mkdir(self, path):
+        url = f"{self._base_url()}/api/fs/mkdir"
+        payload = json.dumps({"path": path})
+        response = self._send_request("POST", url, data=payload)
+        if response.status_code != 200:
+            print(f"Alist同步: 创建目录失败 {path}, HTTP {response.status_code}")
+            return False
+        try:
+            body = response.json()
+        except (ValueError, TypeError):
+            print(f"Alist同步: 创建目录响应无效 {path}")
+            return False
+        if isinstance(body, dict) and body.get("code") == 200:
+            return True
+        msg = body.get("message", "") if isinstance(body, dict) else ""
+        if "exist" in str(msg).lower():
+            return True
+        print(f"Alist同步: 创建目录失败 {path}, {msg}")
+        return False
+
+    def _copy_batch(self, names, src_dir, dst_dir):
+        if src_dir == self.source_path and dst_dir == self.save_path:
+            self.save_start(names)
+            return
+        orig_src, orig_dst = self.source_path, self.save_path
+        try:
+            self.source_path = src_dir
+            self.save_path = dst_dir
+            self.save_start(names)
+        finally:
+            self.source_path = orig_src
+            self.save_path = orig_dst
+
+    def _sync_subdir(self, source_dir, save_dir, verify_dir, rel_prefix="", depth=1, max_depth=5):
+        if depth > max_depth:
+            print(f"Alist同步: 子目录递归深度超过上限({max_depth})，跳过 {source_dir}")
+            return
+        sub_source = self.get_path_list(source_dir)
+        if not sub_source:
+            return
+
+        sub_files = [item for item in sub_source if not item.get("is_dir")]
+        sub_dirs = [item for item in sub_source if item.get("is_dir")]
+
+        if sub_files:
+            verify_exists = self.get_path(verify_dir)
+            if verify_exists is None:
+                print(f"Alist同步: 获取子目录状态失败，跳过 {verify_dir}")
+                return
+            if verify_exists is False:
+                sub_verify_list = []
+            else:
+                sub_verify_list = self.get_path_list(verify_dir)
+                if sub_verify_list is None:
+                    print(f"Alist同步: 获取校验子目录失败，跳过 {verify_dir}")
+                    return
+
+            self.get_save_file(sub_verify_list, sub_files)
+            if self.save_file_data:
+                if save_dir == verify_dir:
+                    need_mkdir = verify_exists is False
+                else:
+                    dest_exists = self.get_path(save_dir)
+                    if dest_exists is None:
+                        print(f"Alist同步: 获取目标子目录失败，跳过 {save_dir}")
+                        return
+                    need_mkdir = dest_exists is False
+                if need_mkdir:
+                    self._mkdir(save_dir)
+                self._copy_batch(self.save_file_data, source_dir, save_dir)
+                for fname in self.save_file_data:
+                    rel_name = f"{rel_prefix}/{fname}" if rel_prefix else fname
+                    self.synced_files.append(rel_name)
+                    print(f"└── 🎞️{rel_name}")
+
+        for sub_dir in sub_dirs:
+            name = sub_dir["name"]
+            child_rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            self._sync_subdir(
+                f"{source_dir.rstrip('/')}/{name}",
+                f"{save_dir.rstrip('/')}/{name}",
+                f"{verify_dir.rstrip('/')}/{name}",
+                rel_prefix=child_rel,
+                depth=depth + 1,
+                max_depth=max_depth,
+            )
+
     def run(self, task, **kwargs):
         if not task["addition"]["alist_sync"]["enable"]:
             return 0
         print(f"开始进行alist同步")
-        # 这一块注释的是获取任务的参数，在web界面可以看
-        # print("所有任务参数：")
-        # print(task)
-        # print(task['addition'])
-        # print(task['addition']['alist_sync'])
-        # print(task['addition']['alist_sync']['target_path'])
+        self.synced_files = []
 
         # 获取夸克挂载根目录
         data = self.get_storage_path(self.quark_storage_id)
@@ -116,8 +211,12 @@ class Alist_sync:
                 f"Alist同步: 存储{self.quark_storage_id}非夸克存储❌ {data['driver']}"
             )
             return 0
-        quark_mount_root_path = re.sub(r".*root_folder_id\":\"", "", data["addition"])
-        quark_mount_root_path = re.sub(r"\",.*", "", quark_mount_root_path)
+        try:
+            addition_data = json.loads(data["addition"])
+            quark_mount_root_path = str(addition_data.get("root_folder_id", ""))
+        except (ValueError, TypeError, AttributeError):
+            quark_mount_root_path = re.sub(r".*root_folder_id\":\"", "", data["addition"])
+            quark_mount_root_path = re.sub(r"\".*", "", quark_mount_root_path)
         if quark_mount_root_path != "0" and quark_mount_root_path != "":
             print(f"Alist同步: 存储{self.quark_storage_id}挂载的目录非夸克根目录❌")
             return 0
@@ -145,7 +244,6 @@ class Alist_sync:
                     self.save_path = self.save_path[:-1]
                 self.save_path = f"{self.save_mount_path}/{self.save_path}"
             else:
-                # print('完整路径模式')
                 if not self.save_path.startswith("/"):
                     self.save_path = "/" + self.save_path
                 if self.save_path.endswith("/"):
@@ -158,15 +256,10 @@ class Alist_sync:
             return 0
         if not destination_exists:
             dir_exists = False
-            # 如果目录不存在判断两边路径是否一致，一致时直接创建复制目录任务即可
-
         else:
             dir_exists = True
-            copy_dir = False
 
         # 初始化验证目录
-        # 如果没有填验证目录，则验证目录与保存目录一致
-
         if task["addition"]["alist_sync"]["verify_path"]:
             self.verify_path = task["addition"]["alist_sync"]["verify_path"]
             if not task["addition"]["alist_sync"]["full_path_mode"]:
@@ -195,26 +288,60 @@ class Alist_sync:
         else:
             self.tv_mode = True
 
-        # 如果是新建的目录则将所有文件直接复制
+        source_files = [item for item in source_dir_list if not item.get("is_dir")]
+        source_subdirs = [item for item in source_dir_list if item.get("is_dir")]
+
+        # 如果是新建的目录则将所有顶层文件直接复制
         if not dir_exists and self.verify_path == self.save_path:
-            self.get_save_file([], source_dir_list)
+            self.get_save_file([], source_files)
         else:
             verify_dir_list = self.get_path_list(self.verify_path)
             if verify_dir_list is None:
                 print("Alist同步: 获取校验目录失败，跳过本次同步")
                 return 0
-            self.get_save_file(verify_dir_list, source_dir_list)
+            self.get_save_file(verify_dir_list, source_files)
 
         if self.save_file_data:
             self.save_start(self.save_file_data)
+            self.synced_files.extend(self.save_file_data)
             print("同步的文件列表：")
             for save_file in self.save_file_data:
                 print(f"└── 🎞️{save_file}")
+
+        # 递归同步子目录（如 Season 01 / Season 02）
+        if source_subdirs:
+            if not dir_exists:
+                self._mkdir(self.save_path)
+            for subdir in source_subdirs:
+                name = subdir["name"]
+                self._sync_subdir(
+                    f"{self.source_path.rstrip('/')}/{name}",
+                    f"{self.save_path.rstrip('/')}/{name}",
+                    f"{self.verify_path.rstrip('/')}/{name}",
+                    rel_prefix=name,
+                    depth=1,
+                    max_depth=5,
+                )
+
+        if self.synced_files:
+            if send_nas_hub_webhook is not None:
+                send_nas_hub_webhook(
+                    "media.synced",
+                    f"《{self.taskname}》已同步 {len(self.synced_files)} 个文件到本地",
+                    "\n".join(self.synced_files),
+                    level="info",
+                    extra={
+                        "taskname": self.taskname,
+                        "save_path": self.save_path,
+                        "count": len(self.synced_files),
+                        "files": list(self.synced_files),
+                    },
+                )
         else:
             print("没有需要同步的文件")
 
     def save_start(self, save_file_data):
-        url = f"{self.url}/api/fs/copy"
+        url = f"{self._base_url()}/api/fs/copy"
         payload = json.dumps(
             {
                 "src_dir": self.source_path,
@@ -229,74 +356,69 @@ class Alist_sync:
             print("Alist创建任务成功")
         self.copy_task = response.json()
 
+    def _tv_episode_key(self, name):
+        match = re.search(r"(?i)(s\d{1,3}e\d{1,4})(?!\d)", name or "")
+        return match.group(1).lower() if match else None
+
     def get_save_file(self, target_dir_list, source_dir_list):
         self.save_file_data = []
-        if target_dir_list == []:
-            for source_list in source_dir_list:
-                if self.tv_mode:
-                    if re.search(
-                        self.taskname + r"\.s\d{1,3}e\d{1,3}\.(mkv|mp4)",
-                        source_list["name"],
-                        re.IGNORECASE,
-                    ):
-                        self.save_file_data.append(source_list["name"])
-                else:
-                    self.save_file_data.append(source_list["name"])
-        else:
-            for source_list in source_dir_list:
-                skip = False
-                source_list_filename = (
-                    source_list["name"]
-                    .replace(".mp4", "")
-                    .replace(".mkv", "")
-                    .replace(self.taskname + ".", "")
-                    .lower()
-                )
-                for target_list in target_dir_list:
-                    if source_list["is_dir"]:
-                        # print(f"跳过目录同步")
-                        skip = True
-                        break
-                    if self.tv_mode:
-                        target_list_filename = (
-                            target_list["name"]
-                            .replace(".mp4", "")
-                            .replace(".mkv", "")
-                            .replace(self.taskname + ".", "")
-                            .lower()
-                        )
-                        if source_list_filename == target_list_filename:
-                            # print(f"文件存在，名称为：{target_list['name']}")
-                            skip = True
-                            break
-                    else:
-                        if source_list["name"] == target_list["name"]:
-                            # print(f"文件存在，名称为：{target_dir['name']}")
-                            skip = True
-                            break
-                    if self.tv_mode:
-                        if re.search(
-                            self.taskname + r"\.s\d{1,3}e\d{1,3}\.(mkv|mp4)",
-                            source_list["name"],
-                            re.IGNORECASE,
-                        ):
-                            # 添加一句验证，如果有MKV，MP4存在时，则只保存某一个格式
-                            if re.search(
-                                self.taskname + r"\.s\d{1,3}e\d{1,3}\.mp4",
-                                source_list["name"],
-                                re.IGNORECASE,
-                            ):
-                                for all_file in source_dir_list:
-                                    if (
-                                        source_list["name"].replace(".mp4", ".mkv")
-                                        == all_file["name"]
-                                    ):
-                                        print(
-                                            f"{source_list['name']}拥有相同版本的MKV文件，跳过复制"
-                                        )
-                                        skip = True
-                if not skip:
-                    self.save_file_data.append(source_list["name"])
+        escaped_task = re.escape(self.taskname)
+        tv_video_re = re.compile(
+            rf"{escaped_task}\.s\d{{1,3}}e\d{{1,4}}\.({_TV_VIDEO_EXT})$",
+            re.IGNORECASE,
+        )
+        tv_sub_re = re.compile(
+            rf"{escaped_task}\.s\d{{1,3}}e\d{{1,4}}(?:\.[^./]+)?\.({_TV_SUB_EXT})$",
+            re.IGNORECASE,
+        )
+
+        target_names = {
+            item["name"] for item in target_dir_list if not item.get("is_dir")
+        }
+        target_tv_keys = set()
+        if self.tv_mode:
+            for item in target_dir_list:
+                if item.get("is_dir"):
+                    continue
+                if re.search(rf"\.({_TV_VIDEO_EXT})$", item["name"], re.IGNORECASE):
+                    key = self._tv_episode_key(item["name"])
+                    if key:
+                        target_tv_keys.add(key)
+
+        source_mkv_keys = set()
+        if self.tv_mode:
+            for item in source_dir_list:
+                if item.get("is_dir"):
+                    continue
+                if tv_video_re.search(item["name"]) and item["name"].lower().endswith(".mkv"):
+                    key = self._tv_episode_key(item["name"])
+                    if key:
+                        source_mkv_keys.add(key)
+
+        queued_tv_keys = set()
+        for source_list in source_dir_list:
+            if source_list.get("is_dir"):
+                continue
+            name = source_list["name"]
+            if self.tv_mode:
+                if tv_video_re.search(name):
+                    ep_key = self._tv_episode_key(name)
+                    if ep_key and ep_key in target_tv_keys:
+                        continue
+                    if ep_key and ep_key in source_mkv_keys and not name.lower().endswith(".mkv"):
+                        print(f"{name}拥有相同版本的MKV文件，跳过复制")
+                        continue
+                    if ep_key and ep_key in queued_tv_keys:
+                        continue
+                    if ep_key:
+                        queued_tv_keys.add(ep_key)
+                    self.save_file_data.append(name)
+                elif tv_sub_re.search(name):
+                    if name not in target_names:
+                        self.save_file_data.append(name)
+            else:
+                if name not in target_names:
+                    self.save_file_data.append(name)
 
     def get_path_list(self, path):
         payload = {
@@ -305,7 +427,7 @@ class Alist_sync:
         return self._list_directory(path, payload)
 
     def _list_directory(self, path, payload, allow_missing=False):
-        url = f"{self.url}/api/fs/list"
+        url = f"{self._base_url()}/api/fs/list"
         response = self._send_request("POST", url, data=json.dumps(payload))
         if response.status_code != 200:
             print(f"获取Alist目录出错: {path}, HTTP {response.status_code}")
@@ -353,7 +475,7 @@ class Alist_sync:
         return True
 
     def get_storage_path(self, storage_id):
-        url = f"{self.url}/api/admin/storage/get"
+        url = f"{self._base_url()}/api/admin/storage/get"
         headers = {"Authorization": self.token}
         querystring = {"id": storage_id}
         try:

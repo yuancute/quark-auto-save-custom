@@ -439,6 +439,42 @@
                       </div>
                     </div>
                   </div>
+                  <div class="form-group row" title="动态筛选规则在后续追更新集时持续生效，无需每次手动勾选文件；多语言分文件夹或同文件夹混合资源均可自动挑选目标语言">
+                    <label class="col-sm-2 col-form-label">智能筛选</label>
+                    <div class="col-sm-10">
+                      <div class="d-flex flex-wrap align-items-center" style="gap: 0.75rem;">
+                        <select class="form-control form-control-sm" style="width: auto; min-width: 150px;" v-model="task.lang_prefer">
+                          <option value="">不限语言</option>
+                          <option v-for="lang in languageOptions" :key="lang.key" :value="lang.key">{{ lang.label }}</option>
+                        </select>
+                        <label class="mb-0" title="自动跳过预告、花絮、特辑、NCOP/NCED、广告引流文件等">
+                          <input type="checkbox" v-model="task.exclude_extras">&nbsp;排除预告/花絮/广告
+                        </label>
+                        <label class="mb-0" title="自动按季号归档到 Season 01 / Season 02 目录，适配 Emby / Jellyfin / 飞牛影视">
+                          <input type="checkbox" v-model="task.organize_seasons">&nbsp;按季归档 (Season XX)
+                        </label>
+                        <label class="mb-0" title="递归进入子目录转存时也自动按正则与父目录季号重命名">
+                          <input type="checkbox" v-model="task.recursive_rename">&nbsp;子目录也重命名
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="form-group row" title="可选，多项以 | 或逗号分隔，支持普通关键词或正则">
+                    <label class="col-sm-2 col-form-label">关键词过滤</label>
+                    <div class="col-sm-10">
+                      <div class="form-row">
+                        <div class="col-md-4 mb-1 mb-md-0">
+                          <input type="text" class="form-control form-control-sm" v-model="task.include_keywords" placeholder="包含关键词（如 1080p|4K）">
+                        </div>
+                        <div class="col-md-4 mb-1 mb-md-0">
+                          <input type="text" class="form-control form-control-sm" v-model="task.exclude_keywords" placeholder="排除关键词（如 粤语|试看）">
+                        </div>
+                        <div class="col-md-4">
+                          <input type="text" class="form-control form-control-sm" v-model="task.dir_exclude" placeholder="排除子目录（如 花絮|合集）">
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                   <div class="form-group row">
                     <label class="col-sm-2 col-form-label">截止日期</label>
                     <div class="col-sm-10">
@@ -748,6 +784,13 @@
       runweek: [1, 2, 3, 4, 5, 6, 7],
       update_subdir: "",
       update_subdir_resave_mode: null,
+      lang_prefer: "",
+      exclude_extras: false,
+      include_keywords: "",
+      exclude_keywords: "",
+      dir_exclude: "",
+      organize_seasons: false,
+      recursive_rename: false,
       addition: {
         auto_unarchive: {
           enable: false,
@@ -893,7 +936,14 @@
           enddate: "",
           addition: {},
           ignore_extension: false,
-          runweek: [1, 2, 3, 4, 5, 6, 7]
+          runweek: [1, 2, 3, 4, 5, 6, 7],
+          lang_prefer: "",
+          exclude_extras: false,
+          include_keywords: "",
+          exclude_keywords: "",
+          dir_exclude: "",
+          organize_seasons: false,
+          recursive_rename: false
         },
         run_log: "",
         taskDirs: [""],
@@ -921,6 +971,13 @@
         shareurlBeforeEdit: null,
         regexPresets: [],
         regexVariables: [],
+        languageOptions: [
+          { key: "mandarin", label: "仅国语 / 普通话" },
+          { key: "cantonese", label: "仅粤语" },
+          { key: "japanese", label: "仅日语 / 原声" },
+          { key: "english", label: "仅英语" },
+          { key: "korean", label: "仅韩语" },
+        ],
         fileSelect: {
           index: null,
           share: {},
@@ -1093,6 +1150,9 @@
             if (response.data.success) {
               this.regexPresets = response.data.data.presets;
               this.regexVariables = response.data.data.variables;
+              if (Array.isArray(response.data.data.languages) && response.data.data.languages.length) {
+                this.languageOptions = response.data.data.languages;
+              }
             }
           }).catch(() => this.showToast('正则变量列表加载失败，请刷新页面', 'warning'));
         },
@@ -1140,9 +1200,24 @@
           const match = (task.savepath || '').match(/\/(电影|电视剧|动漫|儿童|综艺)(?:\/|$)/);
           return match ? match[1] : '';
         },
+        currentShareSubdirPath() {
+          const names = (this.fileSelect.paths || []).map(p => p && p.name).filter(Boolean);
+          return names.length ? '/' + names.join('/') : '';
+        },
+        taskFilterPayload(task) {
+          return {
+            lang_prefer: task.lang_prefer || '',
+            exclude_extras: !!task.exclude_extras,
+            include_keywords: task.include_keywords || '',
+            exclude_keywords: task.exclude_keywords || '',
+            dir_exclude: task.dir_exclude || '',
+            organize_seasons: !!task.organize_seasons,
+            recursive_rename: !!task.recursive_rename,
+          };
+        },
         regexTaskSnapshot(task) {
           return JSON.stringify([task.taskname, task.pattern, task.replace, task.savepath, task.startfid,
-            task.selected_fids || [], this.fileSelect.selectedFids]);
+            task.selected_fids || [], this.fileSelect.selectedFids, this.taskFilterPayload(task)]);
         },
         requestRegexAdvice(files = null) {
           const index = this.fileSelect.index;
@@ -1160,7 +1235,8 @@
           this.fileSelect.regexAdvice = null;
           return axios.post('/regex_recommend', {
             files: this.effectiveRegexFiles(files).map(file => typeof file === 'string' ? file : { file_name: file.file_name, fid: file.fid, dir: !!file.dir }),
-            taskname: task.taskname || '', magic_regex: JSON.parse(ruleSnapshot), hint: this.regexTaskHint(task)
+            taskname: task.taskname || '', magic_regex: JSON.parse(ruleSnapshot), hint: this.regexTaskHint(task),
+            subdir_path: this.currentShareSubdirPath(), task: this.taskFilterPayload(task)
           }).then(response => {
             if (!isCurrent()) return null;
             if (!response.data.success) throw new Error(response.data.message || '识别失败');
@@ -1214,7 +1290,8 @@
           this.fileSelect.regexLoading = true;
           return axios.post('/regex_preview', {
             files: this.effectiveRegexFiles().map(file => ({ file_name: file.file_name, fid: file.fid, dir: !!file.dir, updated_at: file.updated_at })),
-            taskname: task.taskname || '', pattern: task.pattern || '', replace: task.replace || '', magic_regex: this.formData.magic_regex
+            taskname: task.taskname || '', pattern: task.pattern || '', replace: task.replace || '', magic_regex: this.formData.magic_regex,
+            subdir_path: this.currentShareSubdirPath(), task: this.taskFilterPayload(task)
           }).then(response => {
             if (!isCurrent()) return;
             if (!response.data.success) throw new Error(response.data.message || '预览失败');
