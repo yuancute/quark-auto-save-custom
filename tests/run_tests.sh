@@ -18,6 +18,7 @@ python3 -m unittest "${TESTS_DIR}/test_alist_sync.py"
 python3 -m unittest "${TESTS_DIR}/test_scheduled_alist_sync.py"
 python3 -m unittest "${TESTS_DIR}/test_regex_presets.py"
 python3 -m unittest "${TESTS_DIR}/test_media_filters.py"
+python3 -m unittest "${TESTS_DIR}/test_transfer_preview.py"
 python3 "${TESTS_DIR}/test_tv_regex_config.py"
 
 echo "==> Running Node.js UI & template tests..."

@@ -23,6 +23,7 @@ import subprocess
 import requests
 import hashlib
 import logging
+import time
 import traceback
 import base64
 import sys
@@ -36,6 +37,7 @@ from quark_auto_save import (
     task_file_candidates,
 )
 from regex_presets import preset_catalog, recommend_rule, preview_rule
+from transfer_preview import simulate_transfer_plan
 from media_filters import (
     detect_available_languages,
     filter_task_files,
@@ -565,6 +567,98 @@ def get_share_detail():
             data["regex_error"] = "当前规则无法预览，可按文件名重新选择规则。"
 
     return jsonify({"success": True, "data": data})
+
+
+_ALIST_MOUNT_CACHE = {"key": None, "mount_path": "", "expires": 0.0}
+
+
+def _resolve_alist_save_mount_path():
+    alist_cfg = (config_data.get("plugins") or {}).get("alist_sync") or {}
+    url = str(alist_cfg.get("url") or "").rstrip("/")
+    token = str(alist_cfg.get("token") or "")
+    storage_id = str(alist_cfg.get("save_storage_id") or "")
+    if not url or not token or not storage_id or storage_id == "0":
+        return ""
+    cache_key = (url, storage_id)
+    now = time.time()
+    if _ALIST_MOUNT_CACHE["key"] == cache_key and now < _ALIST_MOUNT_CACHE["expires"]:
+        return _ALIST_MOUNT_CACHE["mount_path"]
+    mount_path = ""
+    try:
+        resp = requests.get(
+            f"{url}/api/admin/storage/get",
+            headers={"Authorization": token},
+            params={"id": storage_id},
+            timeout=2,
+        )
+        if resp.status_code == 200:
+            body = resp.json()
+            if isinstance(body, dict) and body.get("code") == 200:
+                storage = body.get("data") or {}
+                mount_path = str(storage.get("mount_path") or "")
+    except Exception:
+        mount_path = ""
+    _ALIST_MOUNT_CACHE.update({"key": cache_key, "mount_path": mount_path, "expires": now + 60.0})
+    return mount_path
+
+
+@app.route("/preview_transfer_plan", methods=["POST"])
+def preview_transfer_plan():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"}), 401
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"success": False, "message": "请求体须为 JSON 对象"}), 400
+    task = payload.get("task", {})
+    magic_regex = payload.get("magic_regex", {})
+    shareurl = payload.get("shareurl", "") or (task.get("shareurl", "") if isinstance(task, dict) else "")
+    stoken = payload.get("stoken", "")
+    req_pdir_fid = payload.get("pdir_fid", "")
+    try:
+        if not isinstance(task, dict):
+            raise ValueError("任务须为对象")
+        if not isinstance(magic_regex, dict):
+            raise ValueError("魔法匹配配置须为对象")
+        if not isinstance(shareurl, str) or not shareurl.strip():
+            raise ValueError("请先填写分享链接")
+        get_selected_fids(task)
+        validate_task_filters(task)
+    except ValueError as error:
+        return jsonify({"success": False, "message": str(error)}), 400
+
+    account = Quark()
+    pwd_id, passcode, url_pdir_fid, _ = account.extract_url(shareurl)
+    if not pwd_id:
+        return jsonify({"success": False, "message": "无法解析分享链接"}), 400
+    if not stoken:
+        get_stoken = account.get_stoken(pwd_id, passcode)
+        if get_stoken.get("status") == 200:
+            stoken = get_stoken["data"]["stoken"]
+        else:
+            return jsonify({"success": False, "message": get_stoken.get("message") or "获取分享信息失败"}), 400
+
+    root_fid = req_pdir_fid if isinstance(req_pdir_fid, str) and req_pdir_fid and req_pdir_fid != "0" else (url_pdir_fid or "")
+
+    def fetch_dir(fid):
+        detail = account.get_detail(pwd_id, stoken, fid or "")
+        if not isinstance(detail, dict) or detail.get("code") != 0:
+            raise ValueError((detail or {}).get("message") or "读取分享目录失败")
+        return (detail.get("data") or {}).get("list") or []
+
+    try:
+        nas_mount_path = _resolve_alist_save_mount_path()
+        plan = simulate_transfer_plan(
+            fetch_dir_fn=fetch_dir,
+            task=task,
+            rename_class=MagicRename,
+            magic_regex=magic_regex,
+            root_pdir_fid=root_fid,
+            nas_mount_path=nas_mount_path,
+        )
+        plan["stoken"] = stoken
+        return jsonify({"success": True, "data": plan})
+    except (re.error, ValueError, TypeError, KeyError, IndexError) as error:
+        return jsonify({"success": False, "message": str(error)}), 400
 
 
 @app.route("/get_savepath_detail")

@@ -6,6 +6,7 @@ LABEL org.opencontainers.image.description="Customized quark-auto-save with rege
 
 # Apply custom enhancements cleanly on top of upstream quark-auto-save
 COPY overlay/media_filters.py /app/media_filters.py
+COPY overlay/transfer_preview.py /app/transfer_preview.py
 COPY overlay/quark_auto_save.py /app/quark_auto_save.py
 COPY overlay/regex_presets.py /app/regex_presets.py
 COPY overlay/app/run.py /app/app/run.py

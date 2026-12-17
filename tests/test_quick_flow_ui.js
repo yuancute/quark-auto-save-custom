@@ -234,6 +234,98 @@ test('dirs_only advice does not emit scary warning toast on folder confirm', asy
   assert.equal(messages.filter(m => m[1] === 'warning').length, 0);
 });
 
+test('openTransferPlanPreview fetches Quark & NAS landing paths and merges recursive detected_languages', async () => {
+  const { app, calls } = fixture();
+  app.languageOptions = [
+    { key: 'mandarin', label: '国语' },
+    { key: 'cantonese', label: '粤语' },
+    { key: 'japanese', label: '日语' },
+  ];
+  app.formData.tasklist = [
+    {
+      taskname: '测试剧', pattern: '$TV_AUTO', replace: '', shareurl: 'https://pan.quark.cn/s/plan1',
+      savepath: '/NAS/电视剧/测试剧', lang_prefer: '', exclude_extras: true, organize_seasons: true, recursive_rename: true,
+      addition: { alist_sync: { enable: true, save_path: '/电视剧/测试剧' } },
+    },
+  ];
+  Object.assign(app.fileSelect, {
+    index: 0, isOpen: true, selectShare: true, selectDir: true, previewRegex: false,
+    shareurl: 'https://pan.quark.cn/s/plan1',
+    detectedLanguages: [],
+  });
+
+  const pending = app.openTransferPlanPreview();
+  assert.equal(app.fileSelect.activeView, 'plan');
+  assert.equal(calls[0].url, '/preview_transfer_plan');
+  assert.equal(calls[0].data.shareurl, 'https://pan.quark.cn/s/plan1');
+  reply(calls[0], {
+    stoken: 'stk_1',
+    detected_languages: ['mandarin', 'cantonese'],
+    items: [
+      { type: 'file', source_path: '第一季/国语/E01.mp4', quark_path: '/NAS/电视剧/测试剧/Season 01/测试剧.S01E01.mp4', nas_path: '/NAS/电视剧/测试剧/Season 01/测试剧.S01E01.mp4', status: 'transfer', conflict: false },
+    ],
+    summary: { transfer_count: 1, skipped_count: 0, dir_skipped_count: 0, conflict_count: 0, has_conflicts: false, alist_enabled: true, nas_mount_known: false, quark_dirs: ['/NAS/电视剧/测试剧/Season 01'], nas_dirs: ['/电视剧/测试剧/Season 01'] },
+  });
+  await pending;
+  assert.equal(app.fileSelect.stoken, 'stk_1');
+  assert.deepEqual(app.effectiveDetectedLanguages, ['mandarin', 'cantonese']);
+  assert.equal(app.filteredPlanItems.length, 1);
+});
+
+test('onSharePresetChange disables autoRegex and refreshes transfer plan preview live on plan tab', async () => {
+  const { app, calls } = fixture();
+  app.regexPresets.push({ key: '$MEDIA_KEEP', label: '视频 + 字幕（保留原名）', group: '通用', pattern: '^.*$', replace: '' });
+  app.formData.tasklist = [
+    {
+      taskname: '测试剧', pattern: '$TV_EPISODE', replace: 'old', shareurl: 'https://pan.quark.cn/s/plan2',
+      savepath: '/NAS/电视剧/测试剧', lang_prefer: '', exclude_extras: true, organize_seasons: true, recursive_rename: true,
+    },
+  ];
+  Object.assign(app.fileSelect, {
+    index: 0, isOpen: true, selectShare: true, selectDir: true, previewRegex: false,
+    autoRegex: true, activeView: 'plan',
+    shareurl: 'https://pan.quark.cn/s/plan2',
+    fileList: [{ fid: 'f1', file_name: 'E01.mkv', dir: false }],
+    sourceFileList: [{ fid: 'f1', file_name: 'E01.mkv', dir: false }],
+  });
+
+  const pending = app.onSharePresetChange('$MEDIA_KEEP');
+  assert.equal(app.fileSelect.autoRegex, false);
+  assert.equal(app.formData.tasklist[0].pattern, '$MEDIA_KEEP');
+  assert.equal(app.formData.tasklist[0].replace, '');
+  assert.deepEqual(calls.map(c => c.url), ['/regex_preview', '/preview_transfer_plan']);
+  reply(calls[0], { preview: [], dir_preview: [], collision: false });
+  reply(calls[1], { items: [], detected_languages: [], summary: { transfer_count: 0, skipped_count: 0, dir_skipped_count: 0, conflict_count: 0, has_conflicts: false, quark_dirs: [], nas_dirs: [] } });
+  await pending;
+});
+
+test('confirming from reviewed plan preview preserves exact previewed rule without autoRegex override', async () => {
+  const { app, calls, runCalls } = fixture();
+  app.formData.tasklist = [
+    {
+      taskname: '庆余年', pattern: '$TV_EPISODE', replace: '', shareurl: 'https://pan.quark.cn/s/plan3',
+      savepath: '/NAS/电视剧/庆余年', lang_prefer: 'mandarin', exclude_extras: true, organize_seasons: true, recursive_rename: true,
+    },
+  ];
+  Object.assign(app.fileSelect, {
+    index: 0, isOpen: true, selectShare: true, selectDir: true, previewRegex: false,
+    autoRegex: true, activeView: 'plan',
+    planPreview: { items: [], summary: { transfer_count: 1, has_conflicts: false } },
+    shareurl: 'https://pan.quark.cn/s/plan3',
+    fileList: [{ fid: 'f1', file_name: 'E01.mkv', dir: false }],
+    sourceFileList: [{ fid: 'f1', file_name: 'E01.mkv', dir: false }],
+  });
+
+  const pending = app.selectCurrentFolderAndRun();
+  // Must NOT call /regex_recommend; goes straight to /update
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/update');
+  reply(calls[0], {});
+  await pending;
+  assert.equal(app.formData.tasklist[0].pattern, '$TV_EPISODE');
+  assert.deepEqual(runCalls, [0]);
+});
+
 (async () => {
   for (const t of tests) {
     await t.fn();

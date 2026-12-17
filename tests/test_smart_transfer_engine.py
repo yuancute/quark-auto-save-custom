@@ -346,6 +346,63 @@ class SmartFilterApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/update", json={"tasklist": [bad_task]}).status_code, 400)
         self.assertEqual(self.client.post("/api/add_task", json=bad_task).status_code, 400)
 
+    def test_preview_transfer_plan_api_auth_validation_and_dry_run(self):
+        anon = backend.app.test_client()
+        self.assertEqual(anon.post("/preview_transfer_plan", json={}).status_code, 401)
+
+        missing_url = self.client.post("/preview_transfer_plan", json={"task": {"taskname": "剧"}})
+        self.assertEqual(missing_url.status_code, 400)
+
+        fake_tree = {
+            "": [
+                {"fid": "d_cn", "file_name": "国语版", "dir": True},
+                {"fid": "d_hk", "file_name": "粤语版", "dir": True},
+            ],
+            "d_cn": [{"fid": "f1", "file_name": "E01.mp4", "dir": False, "updated_at": 1}],
+            "d_hk": [{"fid": "f2", "file_name": "E01.mp4", "dir": False, "updated_at": 1}],
+        }
+
+        class FakeQuark:
+            def extract_url(self, url):
+                return ("pwd123", "", "", [])
+
+            def get_stoken(self, pwd_id, passcode):
+                return {"status": 200, "data": {"stoken": "tok_xyz"}}
+
+            def get_detail(self, pwd_id, stoken, pdir_fid=""):
+                return {"code": 0, "data": {"list": fake_tree.get(pdir_fid, [])}}
+
+        with patch.object(backend, "Quark", FakeQuark), patch.object(
+            backend, "_resolve_alist_save_mount_path", return_value="/NAS-Root"
+        ):
+            resp = self.client.post(
+                "/preview_transfer_plan",
+                json={
+                    "shareurl": "https://pan.quark.cn/s/pwd123",
+                    "task": {
+                        "taskname": "示例剧",
+                        "savepath": "/NAS/电视剧/示例剧",
+                        "pattern": "$TV_AUTO",
+                        "replace": "",
+                        "lang_prefer": "mandarin",
+                        "exclude_extras": True,
+                        "organize_seasons": True,
+                        "recursive_rename": True,
+                        "addition": {"alist_sync": {"enable": True, "save_path": "/电视剧/示例剧"}},
+                    },
+                    "magic_regex": {},
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json["data"]
+        self.assertEqual(data["stoken"], "tok_xyz")
+        self.assertEqual(data["detected_languages"], ["mandarin", "cantonese"])
+        self.assertEqual(data["summary"]["transfer_count"], 1)
+        self.assertEqual(data["summary"]["dir_skipped_count"], 1)
+        transferred = [it for it in data["items"] if it["status"] == "transfer"]
+        self.assertEqual(transferred[0]["quark_path"], "/NAS/电视剧/示例剧/Season 01/示例剧.S01E01.mp4")
+        self.assertEqual(transferred[0]["nas_path"], "/NAS-Root/电视剧/示例剧/Season 01/示例剧.S01E01.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()
