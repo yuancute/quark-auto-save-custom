@@ -327,6 +327,15 @@ class AlistSyncEnhancedTests(unittest.TestCase):
             ["Re:从零开始(2024).S01E01.mkv", "Re:从零开始(2024).S01E01.zh-CN.ass"],
         )
 
+    def test_detect_available_languages_ignores_subtitle_tags(self):
+        items = [
+            {"file_name": "国语配音", "dir": True},
+            {"file_name": "剧名.S01E01.日语.中文字幕.mkv", "dir": False},
+            {"file_name": "剧名.S01E01.粤语版.mkv", "dir": False},
+            {"file_name": "剧名.S01E01.中英双语字幕.mkv", "dir": False},
+        ]
+        self.assertEqual(mf.detect_available_languages(items), ["mandarin", "cantonese", "japanese"])
+
 
 if __name__ == "__main__":
     unittest.main()

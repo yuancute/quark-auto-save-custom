@@ -162,6 +162,20 @@ def detect_languages(text):
     return found, is_multi
 
 
+def detect_available_languages(files):
+    """Return ordered language keys present across filenames/folders in a directory."""
+    if not isinstance(files, (list, tuple)):
+        return []
+    found = set()
+    for item in files:
+        name = item.get("file_name") if isinstance(item, dict) else item
+        if not isinstance(name, str) or not name.strip():
+            continue
+        langs, _ = detect_languages(name)
+        found.update(langs)
+    return [preset["key"] for preset in LANG_PRESETS if preset["key"] in found]
+
+
 def is_extra_or_junk(name):
     if not name:
         return False

@@ -5,10 +5,12 @@ import re
 from collections import Counter
 from datetime import datetime
 from media_filters import (
+    detect_available_languages,
     extract_season_from_path,
     filter_catalog,
     filter_task_files,
     has_smart_rules,
+    should_enter_subdir,
 )
 
 
@@ -246,17 +248,43 @@ def preview_rule(files, taskname, definition, rename_class, subdir_path="", task
             preview["file_name_re"] = sorted_file["file_name_re"]
     outputs = [p["file_name_re"] for p in previews if p["matched"]]
     collision = len(set(outputs)) < len(outputs)
-    return {"preview": previews, "matched_count": len(outputs), "total_count": len(names), "collision": collision}
+    dir_preview = []
+    if isinstance(files, list):
+        smart_active = isinstance(task, dict) and has_smart_rules(task)
+        for item in files:
+            if isinstance(item, dict) and item.get("dir"):
+                dname = item.get("file_name", item.get("name"))
+                if isinstance(dname, str) and dname:
+                    keep = should_enter_subdir(dname, task, subdir_path) if smart_active else True
+                    dir_preview.append({"file_name": dname, "matched": bool(keep)})
+    return {
+        "preview": previews,
+        "dir_preview": dir_preview,
+        "detected_languages": detect_available_languages(files),
+        "matched_count": len(outputs),
+        "total_count": len(names),
+        "collision": collision,
+    }
 
 
 def recommend_rule(files, taskname, configured_rules, rename_class, hint="", subdir_path="", task=None):
     names = _filenames(files)
+    detected_languages = detect_available_languages(files)
     if not names:
-        return {"key": None, "reason": "请先进入包含文件的目录，再按文件名识别规则。", "preview": []}
+        has_dirs = isinstance(files, list) and any(isinstance(f, dict) and f.get("dir") for f in files)
+        if has_dirs and isinstance(task, dict) and (task.get("organize_seasons") or task.get("recursive_rename")):
+            return {
+                "key": None,
+                "dirs_only": True,
+                "detected_languages": detected_languages,
+                "reason": "当前目录含子文件夹，转存时将自动按规则进入子目录处理并归档。",
+                "preview": [],
+            }
+        return {"key": None, "detected_languages": detected_languages, "reason": "请先进入包含文件的目录，再按文件名识别规则。", "preview": []}
     if isinstance(task, dict) and has_smart_rules(task):
         names = filter_task_files(names, task, subdir_path=subdir_path)
         if not names:
-            return {"key": None, "reason": "当前智能筛选条件已排除目录内全部文件，请调整语言或关键词筛选。", "preview": []}
+            return {"key": None, "detected_languages": detected_languages, "reason": "当前智能筛选条件已排除目录内全部文件，请调整语言或关键词筛选。", "preview": []}
     counts = Counter(_kind(name) for name in names)
     kind = next((item for item in ("video", "audio", "subtitle", "archive", "document") if counts[item]), "other")
     if kind == "other":

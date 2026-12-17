@@ -26,6 +26,7 @@ node "${TESTS_DIR}/test_quick_task_ui.js"
 node "${TESTS_DIR}/test_quick_task_reuses_existing_search.js"
 node "${TESTS_DIR}/test_regex_ui.js"
 node "${TESTS_DIR}/test_file_selection_ui.js"
+node "${TESTS_DIR}/test_quick_flow_ui.js"
 
 echo "==> All local host tests passed!"
 echo "    (Container-dependent Flask API tests: test_regex_api.py, test_file_selection.py, test_smart_transfer_engine.py, test_task_suggestions_source_isolation.py)"

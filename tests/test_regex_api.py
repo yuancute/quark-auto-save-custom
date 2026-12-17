@@ -57,7 +57,8 @@ class RegexApiTests(unittest.TestCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         page = response.get_data(as_text=True)
-        self.assertIn("选好文件后自动选择正则变量", page)
+        self.assertIn("自动识别重命名", page)
+        self.assertIn("确认并保存运行", page)
         self.assertIn("插入替换变量", page)
         self.assertIn("按文件名识别", page)
 

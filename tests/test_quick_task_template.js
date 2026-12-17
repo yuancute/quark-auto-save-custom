@@ -71,3 +71,30 @@ const enabledTask = createTask('电视剧', true);
 enabledTask.addition.alist_sync.enable = false;
 const freshTask = createTask('电视剧', true);
 assert.strictEqual(freshTask.addition.alist_sync.enable, true, 'template clone should not be mutated by previous results');
+
+// Smart defaults by media type
+['电视剧', '动漫', '儿童'].forEach((type) => {
+  const t = createTask(type);
+  assert.strictEqual(t.exclude_extras, true, `${type} should exclude extras by default`);
+  assert.strictEqual(t.organize_seasons, true, `${type} should organize seasons by default`);
+  assert.strictEqual(t.recursive_rename, true, `${type} should recursive rename by default`);
+  assert.strictEqual(t.lang_prefer, '', `${type} should default to any language`);
+});
+assert.strictEqual(showTask.exclude_extras, true);
+assert.strictEqual(showTask.organize_seasons, false);
+assert.strictEqual(showTask.recursive_rename, true);
+assert.strictEqual(movieTask.exclude_extras, true);
+assert.strictEqual(movieTask.organize_seasons, false);
+assert.strictEqual(movieTask.recursive_rename, false);
+
+const customLangTask = JSON.parse(JSON.stringify(
+  context.createQuickTaskFromTemplate('名侦探柯南', 'https://pan.quark.cn/s/conan', true, '动漫', {
+    lang_prefer: 'mandarin',
+    exclude_extras: true,
+    organize_seasons: false,
+  })
+));
+assert.strictEqual(customLangTask.lang_prefer, 'mandarin');
+assert.strictEqual(customLangTask.organize_seasons, false);
+assert.strictEqual(customLangTask.recursive_rename, true);
+

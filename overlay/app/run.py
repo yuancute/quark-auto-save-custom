@@ -37,6 +37,7 @@ from quark_auto_save import (
 )
 from regex_presets import preset_catalog, recommend_rule, preview_rule
 from media_filters import (
+    detect_available_languages,
     filter_task_files,
     has_smart_rules,
     should_enter_subdir,
@@ -554,6 +555,8 @@ def get_share_detail():
         if re.search(r"\{I+\}", replace):
             mr.set_dir_file_list(dir_file_list, replace)
             mr.sort_file_list(rename_files)
+
+    data["detected_languages"] = detect_available_languages(data.get("list") or [])
 
     if request.json.get("task"):
         try:
