@@ -220,6 +220,111 @@ class AlistSyncTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertIsNone(plugin.get_storage_path(6))
 
+    def test_reverse_episodes_sync_in_ascending_order_with_subtitles_after_video(self):
+        reversed_source = [
+            {"name": "剧名.S01E20.mp4", "is_dir": False},
+            {"name": "剧名.S01E10.mp4", "is_dir": False},
+            {"name": "剧名.S01E02.mp4", "is_dir": False},
+            {"name": "剧名.S01E01.zh.ass", "is_dir": False},
+            {"name": "剧名.S01E01.mp4", "is_dir": False},
+            {"name": "剧名.S00E01.mp4", "is_dir": False},
+        ]
+        plugin, task, _, copies = self.fixture(source=success(reversed_source))
+        self.run_plugin(plugin, task)
+        self.assertEqual(
+            copies,
+            [[
+                "剧名.S01E01.mp4",
+                "剧名.S01E01.zh.ass",
+                "剧名.S01E02.mp4",
+                "剧名.S01E10.mp4",
+                "剧名.S01E20.mp4",
+                "剧名.S00E01.mp4",
+            ]],
+        )
+
+    def test_raw_numbered_files_sync_in_natural_numeric_order(self):
+        reversed_source = [
+            {"name": "第20集.mp4", "is_dir": False},
+            {"name": "第10集.mp4", "is_dir": False},
+            {"name": "第2集.mp4", "is_dir": False},
+            {"name": "第1集.mp4", "is_dir": False},
+        ]
+        plugin, task, _, copies = self.fixture(source=success(reversed_source))
+        self.run_plugin(plugin, task)
+        self.assertEqual(
+            copies,
+            [["第1集.mp4", "第2集.mp4", "第10集.mp4", "第20集.mp4"]],
+        )
+
+    def test_multi_season_subdirs_sync_ascending_with_specials_last(self):
+        plugin = raw_plugin()
+        plugin.get_storage_path = lambda storage_id: (
+            {"driver": "Quark", "mount_path": "/quark", "addition": '{"root_folder_id":"0"}'}
+            if storage_id == 6 else {"driver": "Local", "mount_path": "/local"}
+        )
+        fs = {
+            "/quark/NAS/剧名": [
+                {"name": "Season 02", "is_dir": True},
+                {"name": "Season 10", "is_dir": True},
+                {"name": "Season 00", "is_dir": True},
+                {"name": "Specials", "is_dir": True},
+                {"name": "Season 01", "is_dir": True},
+            ],
+            "/quark/NAS/剧名/Season 01": [
+                {"name": "剧名.S01E02.mp4", "is_dir": False},
+                {"name": "剧名.S01E01.mp4", "is_dir": False},
+            ],
+            "/quark/NAS/剧名/Season 02": [
+                {"name": "剧名.S02E02.mp4", "is_dir": False},
+                {"name": "剧名.S02E01.mp4", "is_dir": False},
+            ],
+            "/quark/NAS/剧名/Season 10": [
+                {"name": "剧名.S10E01.mp4", "is_dir": False},
+            ],
+            "/quark/NAS/剧名/Season 00": [
+                {"name": "剧名.S00E01.mp4", "is_dir": False},
+            ],
+            "/quark/NAS/剧名/Specials": [
+                {"name": "SP01.mp4", "is_dir": False},
+            ],
+            "/local/电视剧/剧名": [],
+        }
+        copies = []
+
+        def fake_send(method, url, **kwargs):
+            payload = json.loads(kwargs["data"])
+            if url.endswith("/api/fs/mkdir"):
+                fs.setdefault(payload["path"], [])
+                return Response({"code": 200, "message": "success", "data": None})
+            if url.endswith("/api/fs/copy"):
+                copies.append((payload["src_dir"], list(payload["names"])))
+                return Response({"code": 200, "message": "success", "data": None})
+            if url.endswith("/api/fs/list"):
+                path = payload["path"]
+                if path not in fs:
+                    return Response({"code": 500, "message": "object not found", "data": None})
+                return success(fs[path])
+            raise AssertionError(f"Unexpected URL {url}")
+
+        plugin._send_request = fake_send
+        task = {
+            "taskname": "剧名",
+            "savepath": "/NAS/剧名",
+            "addition": {"alist_sync": {"enable": True, "save_path": "/电视剧/剧名", "verify_path": "", "full_path_mode": False}},
+        }
+        self.run_plugin(plugin, task)
+        self.assertEqual(
+            copies,
+            [
+                ("/quark/NAS/剧名/Season 01", ["剧名.S01E01.mp4", "剧名.S01E02.mp4"]),
+                ("/quark/NAS/剧名/Season 02", ["剧名.S02E01.mp4", "剧名.S02E02.mp4"]),
+                ("/quark/NAS/剧名/Season 10", ["剧名.S10E01.mp4"]),
+                ("/quark/NAS/剧名/Season 00", ["剧名.S00E01.mp4"]),
+                ("/quark/NAS/剧名/Specials", ["SP01.mp4"]),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

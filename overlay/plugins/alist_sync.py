@@ -13,6 +13,44 @@ except ImportError:
 
 _TV_VIDEO_EXT = r"mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts"
 _TV_SUB_EXT = r"srt|ass|ssa|sub|idx|vtt|sup"
+_SXXEXX_RE = re.compile(r"(?i)s0*(\d{1,3})e0*(\d{1,4})(?!\d)")
+_SEASON_DIR_RE = re.compile(r"(?i)^(?:season|s)\s*0*(\d+)$")
+_SPECIAL_DIR_RE = re.compile(r"(?i)^(?:specials?|sp|extras?|ova|oad)$")
+
+
+def _natural_sort_key(text):
+    parts = re.split(r"(\d+)", str(text or ""))
+    return [
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in parts
+        if part != ""
+    ]
+
+
+def _subdir_sort_key(item):
+    name = item.get("name", "") if isinstance(item, dict) else str(item or "")
+    stripped = name.strip()
+    season_match = _SEASON_DIR_RE.match(stripped)
+    if season_match:
+        season_num = int(season_match.group(1))
+        if season_num > 0:
+            return (0, season_num, _natural_sort_key(name))
+        return (2, 0, _natural_sort_key(name))
+    if _SPECIAL_DIR_RE.match(stripped):
+        return (2, 1, _natural_sort_key(name))
+    return (1, 0, _natural_sort_key(name))
+
+
+def _file_sort_key(name):
+    text = str(name or "")
+    is_sub = 1 if re.search(rf"\.({_TV_SUB_EXT})$", text, re.IGNORECASE) else 0
+    match = _SXXEXX_RE.search(text)
+    if match:
+        season = int(match.group(1))
+        episode = int(match.group(2))
+        bucket = 0 if season > 0 else 1
+        return (bucket, season, episode, is_sub, _natural_sort_key(text))
+    return (2, 0, 0, is_sub, _natural_sort_key(text))
 
 
 class Alist_sync:
@@ -145,7 +183,10 @@ class Alist_sync:
             return
 
         sub_files = [item for item in sub_source if not item.get("is_dir")]
-        sub_dirs = [item for item in sub_source if item.get("is_dir")]
+        sub_dirs = sorted(
+            [item for item in sub_source if item.get("is_dir")],
+            key=_subdir_sort_key,
+        )
 
         if sub_files:
             verify_exists = self.get_path(verify_dir)
@@ -289,7 +330,10 @@ class Alist_sync:
             self.tv_mode = True
 
         source_files = [item for item in source_dir_list if not item.get("is_dir")]
-        source_subdirs = [item for item in source_dir_list if item.get("is_dir")]
+        source_subdirs = sorted(
+            [item for item in source_dir_list if item.get("is_dir")],
+            key=_subdir_sort_key,
+        )
 
         # 如果是新建的目录则将所有顶层文件直接复制
         if not dir_exists and self.verify_path == self.save_path:
@@ -419,6 +463,8 @@ class Alist_sync:
             else:
                 if name not in target_names:
                     self.save_file_data.append(name)
+
+        self.save_file_data.sort(key=_file_sort_key)
 
     def get_path_list(self, path):
         payload = {
