@@ -164,7 +164,7 @@ class MediaFilterTests(unittest.TestCase):
         rec = rules.recommend_rule(
             files, "港剧", {}, MagicRename, hint="电视剧", subdir_path="/第二季", task=task
         )
-        self.assertEqual(rec["key"], "$TV_NUMBER")
+        self.assertEqual(rec["key"], "$TV_AUTO")
         self.assertEqual(
             [p["file_name_re"] for p in rec["preview"]],
             ["港剧.S02E01.mkv", "港剧.S02E02.mkv"],

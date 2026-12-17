@@ -157,7 +157,7 @@
               </div>
             </div>
 
-            <div class="row title" title="预定义的正则匹配规则，在任务列表中可直接点击使用">
+            <div class="row title" title="内置 5 套常用影视规则已自动生效，此处仅维护自定义魔法匹配">
               <div class="col-10">
                 <h2 style="display: inline-block;"><i class="bi bi-magic"></i> 魔法匹配</h2>
                 <span class="badge badge-pill badge-light">
@@ -165,8 +165,19 @@
                 </span>
               </div>
               <div class="col-2 text-right">
-                <button type="button" class="btn btn-outline-primary" @click="addMagicRegex()">+</button>
+                <button type="button" class="btn btn-outline-primary" @click="addMagicRegex()" title="新增自定义魔法匹配">+</button>
               </div>
+            </div>
+            <div class="border rounded bg-light px-3 py-2 mb-2 small" v-if="regexPresets.length">
+              <div class="text-muted mb-1"><i class="bi bi-stars mr-1"></i><b>内置影视规则</b>（已自动生效，无需手动配置）：</div>
+              <div class="d-flex flex-wrap" style="gap: 0.35rem;">
+                <span v-for="preset in regexPresets" :key="preset.key" class="badge badge-light border text-dark font-weight-normal px-2 py-1" :title="preset.example">
+                  <code>{{ preset.key }}</code> {{ preset.label }}
+                </span>
+              </div>
+            </div>
+            <div class="text-muted small mb-2" v-if="!Object.keys(formData.magic_regex).length">
+              暂无自定义魔法匹配规则，如需添加个性化正则可点击右上角「+」。
             </div>
             <div v-for="(value, key) in formData.magic_regex" :key="key" class="form-group mb-2">
               <div class="input-group">
@@ -424,7 +435,7 @@
                             <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.switchShare=false;fileSelect.previewRegex=true;fileSelect.sortBy='file_name';fileSelect.sortOrder='asc';showShareSelect(index)" title="预览正则处理效果">正则处理</button>
                           </div>
                           <input type="text" name="pattern[]" class="form-control" v-model="task.pattern" placeholder="匹配表达式" list="magicRegex" @dblclick="inputRawMagicRegex(task)" title="双击可将魔法匹配释放为填入原始正则表达式">
-                          <input type="text" name="replace[]" :id="'taskReplace_' + index" class="form-control" v-model="task.replace" :placeholder="formData.magic_regex[task.pattern] ? formData.magic_regex[task.pattern].replace || '留空保留文件名' : '替换表达式'">
+                          <input type="text" name="replace[]" :id="'taskReplace_' + index" class="form-control" v-model="task.replace" :placeholder="getPresetDefinition(task.pattern) ? getPresetDefinition(task.pattern).replace || '留空保留文件名' : '替换表达式'">
                           <div class="input-group-append" title="保存时只比较文件名的部分，01.mp4 和 01.mkv 视同为同一文件，不重复转存">
                             <div class="input-group-text">
                               <input type="checkbox" v-model="task.ignore_extension">&nbsp;忽略后缀
@@ -448,6 +459,7 @@
                           </label>
                         </div>
                         <datalist id="magicRegex">
+                          <option v-for="preset in regexPresets" :key="'builtin_' + preset.key" :value="preset.key">{{ preset.label }} → {{ preset.replace || '保留原名' }}</option>
                           <option v-for="(value, key) in formData.magic_regex" :key="key" :value="`${key}`">{{ value.pattern }} → {{ value.replace }}</option>
                         </datalist>
                       </div>
@@ -763,10 +775,10 @@
               <!-- 正则处理表达式（仅预览模式展示） -->
               <div class="mb-2" v-if="fileSelect.previewRegex && fileSelect.index < formData.tasklist.length">
                 <div><b>匹配表达式：</b><span class="badge badge-info">{{ formData.tasklist[fileSelect.index].pattern }}</span>
-                  <span class="badge badge-info" v-if="formData.tasklist[fileSelect.index].pattern in formData.magic_regex">{{ formData.magic_regex[formData.tasklist[fileSelect.index].pattern].pattern }}</span>
+                  <span class="badge badge-info" v-if="getPresetDefinition(formData.tasklist[fileSelect.index].pattern)">{{ getPresetDefinition(formData.tasklist[fileSelect.index].pattern).pattern }}</span>
                 </div>
                 <div><b>替换表达式：</b><span class="badge badge-info" v-if="formData.tasklist[fileSelect.index].replace">{{ formData.tasklist[fileSelect.index].replace }}</span>
-                  <span class="badge badge-info" v-else-if="formData.tasklist[fileSelect.index].pattern in formData.magic_regex">{{ formData.magic_regex[formData.tasklist[fileSelect.index].pattern].replace }}</span>
+                  <span class="badge badge-info" v-else-if="getPresetDefinition(formData.tasklist[fileSelect.index].pattern)">{{ getPresetDefinition(formData.tasklist[fileSelect.index].pattern).replace }}</span>
                 </div>
               </div>
               <!-- 面包屑导航 -->
@@ -909,8 +921,8 @@
       "电影": {
         folder: "电影",
         createNameFolder: false,
-        pattern: "(?i).*\\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts|iso|ass|ssa|srt|sub|idx|vtt)$",
-        replace: "{TASKNAME}.{EXT}",
+        pattern: "$MOVIE_AUTO",
+        replace: "",
         exclude_extras: true,
         organize_seasons: false,
         recursive_rename: false,
@@ -918,7 +930,7 @@
       "电视剧": {
         folder: "电视剧",
         createNameFolder: true,
-        pattern: "$TV_REGEX",
+        pattern: "$TV_AUTO",
         replace: "",
         exclude_extras: true,
         organize_seasons: true,
@@ -927,8 +939,8 @@
       "综艺": {
         folder: "综艺",
         createNameFolder: true,
-        pattern: "^(?!.*纯享)(?!.*加更)(?!.*抢先)(?!.*预告).*?第\\d+期.*",
-        replace: "{II}.{TASKNAME}.{DATE}.第{E}期{PART}.{EXT}",
+        pattern: "$VARIETY_AUTO",
+        replace: "",
         exclude_extras: true,
         organize_seasons: false,
         recursive_rename: true,
@@ -936,7 +948,7 @@
       "动漫": {
         folder: "动漫",
         createNameFolder: true,
-        pattern: "$TV_REGEX",
+        pattern: "$TV_AUTO",
         replace: "",
         exclude_extras: true,
         organize_seasons: true,
@@ -945,7 +957,7 @@
       "儿童": {
         folder: "儿童",
         createNameFolder: true,
-        pattern: "$TV_REGEX",
+        pattern: "$TV_AUTO",
         replace: "",
         exclude_extras: true,
         organize_seasons: true,
@@ -1278,16 +1290,18 @@
             }
           }).catch(() => this.showToast('正则变量列表加载失败，请刷新页面', 'warning'));
         },
+        getPresetDefinition(key) {
+          if (!key) return null;
+          if (Object.prototype.hasOwnProperty.call(this.formData.magic_regex, key)) {
+            return this.formData.magic_regex[key];
+          }
+          return this.regexPresets.find(preset => preset.key === key) || null;
+        },
         isRegexPreset(key) {
           return Object.prototype.hasOwnProperty.call(this.formData.magic_regex, key) || this.regexPresets.some(preset => preset.key === key);
         },
         selectRegexPreset(task, key) {
-          if (!key) return false;
-          const preset = this.regexPresets.find(item => item.key === key);
-          if (!Object.prototype.hasOwnProperty.call(this.formData.magic_regex, key)) {
-            if (!preset) return false;
-            this.$set(this.formData.magic_regex, key, { pattern: preset.pattern, replace: preset.replace });
-          }
+          if (!key || !this.isRegexPreset(key)) return false;
           this.$set(task, 'pattern', key);
           this.$set(task, 'replace', '');
           return true;
@@ -1296,7 +1310,7 @@
           const token = event.target.value;
           if (!token) return;
           const input = document.getElementById('taskReplace_' + index);
-          const defaultReplace = this.formData.magic_regex[task.pattern]?.replace || '';
+          const defaultReplace = this.getPresetDefinition(task.pattern)?.replace || '';
           const usingDefault = !task.replace && !!defaultReplace;
           const value = task.replace || defaultReplace;
           const start = !usingDefault && input && input.selectionStart != null ? input.selectionStart : value.length;
@@ -1425,7 +1439,8 @@
         applyRegexAdvice(index, advice) {
           const task = this.formData.tasklist[index];
           if (!task || !advice || !advice.key || !this.fileSelect.isOpen || this.fileSelect.index !== index) return false;
-          if (!Object.prototype.hasOwnProperty.call(this.formData.magic_regex, advice.key)) {
+          const isBuiltin = this.regexPresets.some(preset => preset.key === advice.key);
+          if (!isBuiltin && !Object.prototype.hasOwnProperty.call(this.formData.magic_regex, advice.key) && advice.definition) {
             this.$set(this.formData.magic_regex, advice.key, { ...advice.definition });
           }
           if (!this.selectRegexPreset(task, advice.key)) return false;
@@ -2258,7 +2273,7 @@
           });
         },
         inputRawMagicRegex(task) {
-          const item = this.formData.magic_regex[task.pattern];
+          const item = this.getPresetDefinition(task.pattern);
           if (item) {
             task.pattern = item.pattern;
             task.replace = item.replace;

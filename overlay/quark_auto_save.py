@@ -284,7 +284,7 @@ class MagicRename:
                 match,
                 subdir_path=getattr(self, "_subdir_path", ""),
             )
-            for required in ("{EPISODE}", "{EPISODE_NUM}", "{DATE8}"):
+            for required in ("{EPISODE}", "{EPISODE_NUM}", "{DATE8}", "{VARIETY_TAG}"):
                 if required in replace and not values[required]:
                     return file_name
             for key, value in values.items():

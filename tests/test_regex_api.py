@@ -47,11 +47,12 @@ class RegexApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
                 self.assertFalse(response.json["success"])
 
-    def test_catalog_includes_thirteen_presets_and_new_variables(self):
+    def test_catalog_includes_five_core_presets_and_clean_variables(self):
         response = self.client.get("/regex_presets")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.json["data"]["presets"]), 13)
+        self.assertEqual(len(response.json["data"]["presets"]), 5)
         self.assertIn("{EPISODE}", {item["key"] for item in response.json["data"]["variables"]})
+        self.assertIn("{VARIETY_TAG}", {item["key"] for item in response.json["data"]["variables"]})
 
     def test_authenticated_page_renders_the_new_controls(self):
         response = self.client.get("/")
@@ -66,12 +67,12 @@ class RegexApiTests(unittest.TestCase):
         response = self.post()
         self.assertEqual(response.status_code, 200)
         result = response.json["data"]
-        self.assertEqual(result["key"], "$TV_EPISODE")
+        self.assertEqual(result["key"], "$TV_AUTO")
         self.assertEqual(result["matched_count"], 2)
         self.assertEqual(result["preview"][0]["file_name_re"], "小城良方.S01E29.mkv")
 
     def test_preview_resolves_builtin_preset(self):
-        response = self.post("/regex_preview", pattern="$TV_EPISODE", replace="")
+        response = self.post("/regex_preview", pattern="$TV_AUTO", replace="")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["data"]["preview"][0]["file_name_re"], "小城良方.S01E29.mkv")
 
@@ -125,18 +126,18 @@ class RegexApiTests(unittest.TestCase):
         response = self.post("/regex_preview", pattern="$CUSTOM", magic_regex={"$CUSTOM": {"pattern": ".*", "replace": "fixture"}})
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("$CUSTOM", backend.MagicRename().magic_regex)
-        self.assertEqual(self.post().json["data"]["key"], "$TV_EPISODE")
+        self.assertEqual(self.post().json["data"]["key"], "$TV_AUTO")
 
     def test_sequence_number_preview_is_resolved(self):
-        response = self.post("/regex_preview", pattern="$TV_EPISODE", replace="{II}.{TASKNAME}.{EPISODE}.{EXT}")
+        response = self.post("/regex_preview", pattern="$TV_AUTO", replace="{II}.{TASKNAME}.{EPISODE}.{EXT}")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["data"]["preview"][0]["file_name_re"], "02.小城良方.E29.mkv")
 
     def test_quality_collision_is_reported_and_recommendation_preserves_names(self):
         files = ["Show.S01E01.1080p.mkv", "Show.S01E01.2160p.mkv"]
-        response = self.post("/regex_preview", files=files, pattern="$TV_SEASON_EPISODE")
+        response = self.post("/regex_preview", files=files, pattern="$TV_AUTO")
         self.assertTrue(response.json["data"]["collision"])
-        self.assertEqual(self.post(files=files).json["data"]["key"], "$VIDEO_FILES")
+        self.assertEqual(self.post(files=files).json["data"]["key"], "$MEDIA_KEEP")
 
     def test_endpoints_do_not_write_existing_configuration(self):
         before = copy.deepcopy(backend.config_data)

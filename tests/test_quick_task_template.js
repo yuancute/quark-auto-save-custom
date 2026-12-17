@@ -40,7 +40,7 @@ function assertBaseTask(task, type, sync) {
   const task = createTask(type);
   assertBaseTask(task, type, true);
   assert.strictEqual(task.savepath, `/NAS/${type}/主角`);
-  assert.strictEqual(task.pattern, '$TV_REGEX');
+  assert.strictEqual(task.pattern, '$TV_AUTO');
   assert.strictEqual(task.replace, '');
   assert.strictEqual(task.addition.alist_sync.save_path, `/${type}/主角`);
   assert.strictEqual(task.addition.alist_sync.verify_path, '');
@@ -49,16 +49,16 @@ function assertBaseTask(task, type, sync) {
 const showTask = createTask('综艺');
 assertBaseTask(showTask, '综艺', true);
 assert.strictEqual(showTask.savepath, '/NAS/综艺/主角');
-assert.strictEqual(showTask.pattern, '^(?!.*纯享)(?!.*加更)(?!.*抢先)(?!.*预告).*?第\\d+期.*');
-assert.strictEqual(showTask.replace, '{II}.{TASKNAME}.{DATE}.第{E}期{PART}.{EXT}');
+assert.strictEqual(showTask.pattern, '$VARIETY_AUTO');
+assert.strictEqual(showTask.replace, '');
 assert.strictEqual(showTask.addition.alist_sync.save_path, '/综艺/主角');
 assert.strictEqual(showTask.addition.alist_sync.verify_path, '');
 
 const movieTask = createTask('电影');
 assertBaseTask(movieTask, '电影', true);
 assert.strictEqual(movieTask.savepath, '/NAS/电影');
-assert.strictEqual(movieTask.pattern, '(?i).*\\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts|iso|ass|ssa|srt|sub|idx|vtt)$');
-assert.strictEqual(movieTask.replace, '{TASKNAME}.{EXT}');
+assert.strictEqual(movieTask.pattern, '$MOVIE_AUTO');
+assert.strictEqual(movieTask.replace, '');
 assert.strictEqual(movieTask.addition.alist_sync.save_path, '/电影');
 assert.strictEqual(movieTask.addition.alist_sync.verify_path, '');
 

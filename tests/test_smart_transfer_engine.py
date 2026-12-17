@@ -318,7 +318,7 @@ class SmartFilterApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json["data"]["key"], "$TV_NUMBER")
+        self.assertEqual(resp.json["data"]["key"], "$TV_AUTO")
         self.assertEqual(resp.json["data"]["preview"][0]["file_name_re"], "港剧.S02E01.mkv")
 
         prev = self.client.post(
