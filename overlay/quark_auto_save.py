@@ -23,6 +23,9 @@ from datetime import datetime
 from natsort import natsorted
 from regex_presets import PRESET_RULES, EXTRA_VARIABLE_KEYS, format_regex_variables
 from media_filters import (
+    VIDEO_EXT_RE,
+    _ext_score,
+    _resolution_score,
     extract_season_from_path,
     filter_task_files,
     has_smart_rules,
@@ -1037,7 +1040,9 @@ class Quark:
             print(f"任务结束：没有新的转存任务")
             return False
 
-    def dir_check_and_save(self, task, pwd_id, stoken, pdir_fid="", subdir_path="", _depth=0):
+    def dir_check_and_save(
+        self, task, pwd_id, stoken, pdir_fid="", subdir_path="", _depth=0, _target_dir_cache=None
+    ):
         tree = Tree()
         if _depth > 5:
             print(f"⚠️ 子目录递归超过最大深度(5)，跳过：{subdir_path}")
@@ -1118,10 +1123,11 @@ class Quark:
             task.get("pattern", ""), task.get("replace", "")
         )
         should_rename_files = (not subdir_path) or bool(task.get("recursive_rename")) or smart_mode
+        has_sequence_placeholder = bool(re.search(r"\{I+\}", replace))
 
-        # 缓存各目标目录的已有文件（用于 organize_seasons 多季归档）
-        target_dir_cache = {}
-        if not organize_seasons:
+        # 缓存各目标目录的已有文件（递归子目录共享，用于 organize_seasons 多季归档与跨子目录防重）
+        target_dir_cache = _target_dir_cache if _target_dir_cache is not None else {}
+        if not organize_seasons and savepath not in target_dir_cache:
             target_dir_cache[savepath] = (to_pdir_fid, dir_file_list, dir_filename_list)
 
         def get_target_dir_state(target_path):
@@ -1136,11 +1142,48 @@ class Quark:
                 target_dir_cache[target_path] = (fid, files_in_dir, names_in_dir)
             return target_dir_cache[target_path]
 
+        def _video_variant_rank(orig_name):
+            is_copy = (
+                1
+                if re.search(r"[\(（]\s*\d+\s*[\)）]\s*\.[a-z0-9]{2,5}$", orig_name or "", re.IGNORECASE)
+                else 0
+            )
+            return (_resolution_score(orig_name or ""), _ext_score(orig_name or ""), -is_copy)
+
         # 需保存的文件清单（按目标目录分组，保持顺序）
         need_save_by_target = {}
+        queued_video_stems_by_target = {}
+        queued_exact_names_by_target = {}
 
         def queue_save(target_path, item):
-            need_save_by_target.setdefault(target_path, []).append(item)
+            target_list = need_save_by_target.setdefault(target_path, [])
+            if item.get("dir") or has_sequence_placeholder:
+                target_list.append(item)
+                return
+            re_name = item.get("file_name_re") or item.get("file_name") or ""
+            orig_name = item.get("file_name") or re_name
+            if VIDEO_EXT_RE.search(re_name):
+                stem_key = os.path.splitext(re_name)[0].lower()
+                stem_map = queued_video_stems_by_target.setdefault(target_path, {})
+                if stem_key in stem_map:
+                    prev_idx = stem_map[stem_key]
+                    prev_orig = target_list[prev_idx].get("file_name") or ""
+                    if _video_variant_rank(orig_name) > _video_variant_rank(prev_orig):
+                        print(f"🔁 同集优选更高画质：{orig_name} 替换 {prev_orig}（目标：{re_name}）")
+                        target_list[prev_idx] = item
+                    else:
+                        print(f"⏭️ 跳过同集重复版本：{orig_name}（已排队更高画质版 → {re_name}）")
+                    return
+                stem_map[stem_key] = len(target_list)
+                target_list.append(item)
+                return
+            exact_set = queued_exact_names_by_target.setdefault(target_path, set())
+            re_low = re_name.lower()
+            if re_low in exact_set:
+                print(f"⏭️ 跳过同批次重名文件：{orig_name}（→ {re_name}）")
+                return
+            exact_set.add(re_low)
+            target_list.append(item)
 
         # 添加符合的
         for share_file in candidate_files:
@@ -1158,6 +1201,7 @@ class Quark:
                         share_file["fid"],
                         f"{subdir_path}/{share_file['file_name']}",
                         _depth=_depth + 1,
+                        _target_dir_cache=target_dir_cache,
                     )
                     if subdir_tree.size(1) > 0:
                         tree.create_node(
@@ -1213,6 +1257,7 @@ class Quark:
                                     share_file["fid"],
                                     f"{subdir_path}/{share_file['file_name']}",
                                     _depth=_depth + 1,
+                                    _target_dir_cache=target_dir_cache,
                                 )
                                 if subdir_tree.size(1) > 0:
                                     tree.create_node(
@@ -1256,6 +1301,15 @@ class Quark:
                 queue_save(target_path, share_file)
             else:
                 file_name_re = mr.sub(pattern, replace, share_file["file_name"])
+                # 若重命名后是视频文件，忽略视频扩展名差异防重（避免同集同时存 .mkv 与 .mp4，但绝不拦截配套字幕）
+                if VIDEO_EXT_RE.search(file_name_re) and not has_sequence_placeholder:
+                    target_video_stems = {
+                        os.path.splitext(n)[0].lower()
+                        for n in target_names
+                        if VIDEO_EXT_RE.search(n)
+                    }
+                    if os.path.splitext(file_name_re)[0].lower() in target_video_stems:
+                        continue
                 if not mr.is_exists(
                     file_name_re,
                     target_names,
@@ -1268,8 +1322,8 @@ class Quark:
         for target_path, need_save_list in need_save_by_target.items():
             if not need_save_list:
                 continue
-            target_fid, target_files, _ = get_target_dir_state(target_path)
-            if re.search(r"\{I+\}", replace):
+            target_fid, target_files, target_names = get_target_dir_state(target_path)
+            if has_sequence_placeholder:
                 mr.set_dir_file_list(target_files, replace)
                 mr.sort_file_list(need_save_list)
             if not target_fid:
@@ -1280,9 +1334,14 @@ class Quark:
                 if not target_fid:
                     print(f"❌ 目录 {target_path} fid获取失败，跳过转存")
                     continue
+                target_dir_cache[target_path] = (target_fid, target_files, target_names)
             self._save_batch_to_dir(
                 task, need_save_list, target_path, target_fid, pwd_id, stoken, tree, pdir_fid
             )
+            for saved_item in need_save_list:
+                saved_name = saved_item.get("file_name_re") or saved_item.get("file_name")
+                if saved_name and saved_name not in target_names:
+                    target_names.append(saved_name)
         return tree
 
     def do_rename(self, tree, node_id=None):

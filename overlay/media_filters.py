@@ -79,14 +79,23 @@ EXTRAS_EN_RE = re.compile(
 )
 
 _SEASON_RES = [
+    re.compile(r"(?i)s0*(\d{1,2})[. _-]*e(?:p)?[. _-]*\d{1,4}(?!\d)"),
     re.compile(r"(?i)(?<![a-z])s(?:eason)?[\s._-]*0*(\d{1,2})(?![0-9])"),
     re.compile(rf"第\s*([{CHINESE_NUM_CHARS}]{{1,6}})\s*[季部]"),
     re.compile(r"(?i)(?<![0-9])(\d{1,2})(?:st|nd|rd|th)[\s._-]*season(?![a-z])"),
 ]
 
+_EXPLICIT_SEASON_RANGE_RE = re.compile(
+    rf"(?i)(?:(?<![a-z])s(?:eason)?[\s._-]*0*\d{{1,2}}\s*[-~～至到]\s*s?(?:eason)?[\s._-]*0*\d{{1,2}}"
+    rf"|第?\s*[{CHINESE_NUM_CHARS}]{{1,4}}\s*[-~～至到]\s*[{CHINESE_NUM_CHARS}]{{1,4}}\s*[季部])"
+)
 _SEASON_RANGE_RE = re.compile(r"\d+\s*[-~～至到]\s*\d+")
+_FOLDER_EPISODE_COUNT_RE = re.compile(
+    r"(?i)(?:更新至|更新到|更至|更到|全|共|第|ep|e)\s*0*\d{1,4}\s*"
+    r"(?:[\(（\[]?(?:国语|粤语|英语|日语|韩语|中文|双语|高清|完结|全集|合集|版)+[\)）\]]?)*$"
+)
 _FOLDER_TRAILING_SEASON_RE = re.compile(
-    r"(?i)(?<![0-9a-z\-~～/])0*([1-9]|[12]\d|30)(?![0-9a-z.\-~～集话期年月日])"
+    r"(?i)(?<![0-9a-z\-~～/全更至到共第(（\[【])0*([1-9]|[12]\d|30)(?![0-9a-z.\-~～集话期年月日)）\]】])"
     r"(?:\s*[\(（\[]?(?:国语|粤语|英语|日语|韩语|中文|双语|高清|完结|全集|合集|版)+[\)）\]]?)*$"
 )
 
@@ -221,8 +230,11 @@ def matches_keywords(text, raw_keywords):
 def extract_season_from_text(text):
     if not text:
         return None
+    raw = str(text)
+    if _EXPLICIT_SEASON_RANGE_RE.search(raw):
+        return None
     for pat in _SEASON_RES:
-        m = pat.search(str(text))
+        m = pat.search(raw)
         if m:
             num = _chinese_number(m.group(1))
             if num is not None and 0 <= num <= 99:
@@ -232,15 +244,19 @@ def extract_season_from_text(text):
 
 def _extract_season_from_folder(seg, taskname=""):
     """Extract season from a folder name, supporting explicit season tags and trailing numbers like 小猪佩奇8."""
-    s = extract_season_from_text(seg)
-    if s is not None:
-        return s
     cleaned = str(seg or "").strip()
     if not cleaned:
         return None
+    if _EXPLICIT_SEASON_RANGE_RE.search(cleaned):
+        return None
+    s = extract_season_from_text(cleaned)
+    if s is not None:
+        return s
     if taskname and cleaned.lower() == str(taskname).strip().lower():
         return None
     if _SEASON_RANGE_RE.search(cleaned):
+        return None
+    if _FOLDER_EPISODE_COUNT_RE.search(cleaned):
         return None
     m = _FOLDER_TRAILING_SEASON_RE.search(cleaned)
     if m:
@@ -251,17 +267,27 @@ def _extract_season_from_folder(seg, taskname=""):
 
 
 def extract_season_from_path(subdir_path="", filename="", taskname=""):
-    """Extract season number with priority: filename -> deepest subdir -> taskname."""
-    if filename:
-        s = extract_season_from_text(filename)
-        if s is not None:
-            return s
+    """Extract season number with priority: filename -> deepest subdir -> taskname.
+
+    When an explicit multi-season folder (Season >= 2, e.g. S2 / Season 02 / 第二季)
+    contains a file stamped with default S01 (common uploader/crawler typo like
+    S2/S01E20 4K.mp4), trust the explicit subdir season instead of misplacing it into S01.
+    """
+    file_season = extract_season_from_text(filename) if filename else None
+    subdir_season = None
     if subdir_path:
         segments = [seg for seg in str(subdir_path).replace("\\", "/").split("/") if seg.strip()]
         for seg in reversed(segments):
             s = _extract_season_from_folder(seg, taskname=taskname)
             if s is not None:
-                return s
+                subdir_season = s
+                break
+    if subdir_season is not None and subdir_season > 1 and file_season == 1:
+        return subdir_season
+    if file_season is not None:
+        return file_season
+    if subdir_season is not None:
+        return subdir_season
     if taskname:
         s = extract_season_from_text(taskname)
         if s is not None:

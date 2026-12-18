@@ -31,12 +31,12 @@ _EXPLICIT_TV_RE = re.compile(
     rf"|(?<![a-z0-9])E(?:P(?:ISODE)?)?[. _-]*\d{{1,4}}(?!\d))"
 )
 _BARE_EPISODE_RE = re.compile(
-    r"(?i)(?:^|[\s._\-\[(【])(?<![\s._-][257]\.)(?!(?:264|265)\b)(?P<number>0*\d{1,3})"
-    r"(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
+    r"(?i)(?:^|[\s._\-\[(【])(?<![\s._\-\[(【]\d\.)(?<![\s._\-\[(【]\d\d\.)(?<!^\d\.)(?<!^\d\d\.)(?!(?:264|265)\b)(?P<number>0*\d{1,3})"
+    r"(?!\d|\.\d{1,2}(?!\d|[pi]|k(?![a-z0-9]))|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】(（\[【]|(?=\.))"
 )
 _CJK_EPISODE_RE = re.compile(
     r"(?i)(?<=[\u4e00-\u9fff])(?!(?:264|265)\b)(?P<number>0*\d{1,3})"
-    r"(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{2}(?!\d)))|(?=\.[a-z0-9]{2,5}$))"
+    r"(?!\d|\.\d{1,2}(?!\d|[pi]|k(?![a-z0-9]))|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{2}(?!\d)))|(?=\.[a-z0-9]{2,5}$))"
 )
 _CODEC_PREFIX_RE = re.compile(
     r"(?i)(?:[hx]\.?26[45]|DDP?\d|AAC|AC3|DTS|TrueHD|Atmos|\d{3,4}p|BluRay|WEB[ ._-]*DL|HDR\d*)"
@@ -54,15 +54,15 @@ PRESETS = [
         "$TV_AUTO",
         "剧集智能重命名（通用）",
         "剧集 / 动漫 / 儿童",
-        "通吃 S01E02 / Season 2 Ep 3 / 第12集 / 中文12 / 01.mp4 → 剧名.S01E02.mkv",
+        "通吃 S01E02 / Season 2 Ep 3 / 第12集 / 中文12 / 01.mp4 及配套字幕 → 剧名.S01E02.mkv",
         rf"(?i)^.*?(?:S\d{{1,2}}[. _-]*E(?:P)?[. _-]*\d{{1,4}}(?!\d)"
         rf"|Season[. _-]*\d{{1,2}}(?!\d).*?E(?:P(?:ISODE)?)?[. _-]*\d{{1,4}}(?!\d)"
         rf"|第\s*{NUMBER}\s*(?:集|话|章)"
         rf"|(?<![a-z0-9])E(?:P(?:ISODE)?)?[. _-]*\d{{1,4}}(?!\d)"
-        rf"|(?:^|[\s._\-\[(【])(?<![\s._-][257]\.)(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】]|(?=\.))"
-        rf"|(?<=[\u4e00-\u9fff])(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{{2}}(?!\d)))|(?=\.(?:{VIDEO_EXT})$))"
-        rf").*\.(?P<ext>{VIDEO_EXT})$",
-        "{TASKNAME}.{SEASON}{EPISODE}.{EXT}",
+        rf"|(?:^|[\s._\-\[(【])(?<![\s._\-\[(【]\d\.)(?<![\s._\-\[(【]\d\d\.)(?<!^\d\.)(?<!^\d\d\.)(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d{{1,2}}(?!\d|[pi]|k(?![a-z0-9]))|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:[\s._\-\])】(（\[【]|(?=\.))"
+        rf"|(?<=[\u4e00-\u9fff])(?!(?:264|265)\b)0*\d{{1,3}}(?!\d|\.\d{{1,2}}(?!\d|[pi]|k(?![a-z0-9]))|[pi]|k|bit|fps|hz|ch|季|部|年|月|日|期)(?:(?=[\s._\-\])】](?!.*(?<!\d)(?:19|20)\d{{2}}(?!\d)))|(?=\.(?:{MEDIA_EXT})$))"
+        rf").*\.(?P<ext>{MEDIA_EXT})$",
+        "{TASKNAME}.{SEASON}{EPISODE}{LANG_SUFFIX}.{EXT}",
         100,
         "episode",
     ),
@@ -280,18 +280,9 @@ def format_regex_variables(filename, taskname="", match=None, subdir_path=""):
     if _multiple_episodes(filename) or (episode is not None and not 0 <= episode <= 9999):
         episode = None
 
-    season = chinese_number(groups.get("season"))
+    season = extract_season_from_path(subdir_path=subdir_path, filename=filename, taskname=taskname)
     if season is None:
-        for s_expr in (
-            r"(?i)S(\d{1,2})[. _-]*E(?:P)?[. _-]*\d{1,4}(?!\d)",
-            r"(?i)Season[. _-]*(\d{1,2})(?!\d)",
-        ):
-            s_found = re.search(s_expr, filename)
-            if s_found:
-                season = chinese_number(s_found.group(1))
-                break
-    if season is None:
-        season = extract_season_from_path(subdir_path=subdir_path, filename=filename, taskname=taskname)
+        season = chinese_number(groups.get("season"))
     season = season if season is not None and 0 <= season <= 99 else 1
 
     date_match = re.search(rf"(?<!\d)({DATE}|{DATE_COMPACT})(?!\d)", filename)
@@ -471,6 +462,8 @@ def recommend_rule(files, taskname, configured_rules, rename_class, hint="", sub
             eval_targets = targets
 
         if family == "episode":
+            if kind != "video":
+                continue
             # 综艺期数不按剧集推荐
             if any(re.search(rf"第\s*{NUMBER}\s*期", n) for n in eval_targets):
                 continue

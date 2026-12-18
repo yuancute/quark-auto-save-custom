@@ -208,6 +208,31 @@ class RegexPresetTests(unittest.TestCase):
         # Movie sequel with year must NOT match $TV_AUTO
         self.assertIsNone(re.search(pattern, "流浪地球2.2023.2160p.mkv"))
 
+    def test_bare_episode_with_copy_suffix_and_dot_resolution(self):
+        rename = MagicRename()
+        rename.set_taskname("剑来")
+        rename.set_subdir("S1")
+        pattern, replace = rename.magic_regex_conv("$TV_AUTO", "")
+        self.assertEqual(rename.sub(pattern, replace, "01 4K.mkv"), "剑来.S01E01.mkv")
+        self.assertEqual(rename.sub(pattern, replace, "02(1).mp4"), "剑来.S01E02.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "05. 4K(1).mp4"), "剑来.S01E05.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "13.4k.mp4"), "剑来.S01E13.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "13.1080p.mp4"), "剑来.S01E13.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "剑来.2024.01.1080p.mkv"), "剑来.S01E01.mkv")
+        # Matching external subtitles should rename alongside episodes with language suffix
+        self.assertEqual(rename.sub(pattern, replace, "01.chs.srt"), "剑来.S01E01.zh-CN.srt")
+        self.assertEqual(rename.sub(pattern, replace, "01.ass"), "剑来.S01E01.ass")
+        # Audio channel decimals & half-episodes (12.5 / 8.5) must NOT be misread as E05/E01
+        self.assertIsNone(re.search(pattern, "Movie.AAC.5.1.mkv"))
+        self.assertIsNone(re.search(pattern, "Movie.AAC.2.0.mkv"))
+        self.assertIsNone(re.search(pattern, "12.5.mp4"))
+        self.assertIsNone(re.search(pattern, "Show.8.5.mkv"))
+        self.assertEqual(rules.format_regex_variables("Movie.DDP2.0.mkv")["{EPISODE}"], "")
+        # Default-S01 filename typo inside explicit S2 folder should follow S2
+        rename.set_subdir("S2")
+        self.assertEqual(rename.sub(pattern, replace, "S01E20 4K.mp4"), "剑来.S02E20.mp4")
+        self.assertEqual(rename.sub(pattern, replace, "S02E01.mp4"), "剑来.S02E01.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()

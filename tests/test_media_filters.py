@@ -157,6 +157,15 @@ class MediaFilterTests(unittest.TestCase):
         self.assertEqual(mf.extract_season_from_path("/Season 3", "E05.mkv", "示例"), 3)
         self.assertEqual(mf.extract_season_from_path("/第一季", "Show.S02E01.mkv", "示例"), 2)
         self.assertEqual(mf.extract_season_from_path("", "01.mp4", "庆余年 第二季"), 2)
+        # Default-S01 filename typo inside explicit Season>=2 folder should trust subdir season
+        self.assertEqual(mf.extract_season_from_path("/S2", "S01E20 4K.mp4", "剑来"), 2)
+        self.assertEqual(mf.extract_season_from_path("/第三季", "S01E05.mkv", "示例"), 3)
+        # Season ranges and episode-count folder names must NOT be misclassified as a season number
+        self.assertIsNone(mf.extract_season_from_path("/剑来 S01-S02", "01.mp4", "剑来"))
+        self.assertIsNone(mf.extract_season_from_path("/Season 1-2", "01.mp4", "示例"))
+        self.assertIsNone(mf.extract_season_from_path("/剑来 更新至18", "01.mp4", "剑来"))
+        self.assertIsNone(mf.extract_season_from_path("/云初令 全24", "01.mp4", "云初令"))
+        self.assertIsNone(mf.extract_season_from_path("/剑来(1)", "01.mp4", "剑来"))
 
     def test_regex_recommend_and_preview_respect_lang_filter_and_subdir_season(self):
         files = ["01.国语.mkv", "01.粤语.mkv", "02.国语.mkv", "02.粤语.mkv", "预告.mp4"]
